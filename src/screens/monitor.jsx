@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import writeExcel from 'write-excel-file/browser'
-import { useStore, useTick, live, jobOf, opOf, set, me, queueOf, findCycle, decide, closeNg, openNg } from '../store.js'
+import { useStore, useTick, useCycles, useCycle, now as serverNow, live, jobOf, opOf, me, queueOf, findCycle, decide, closeNg, openNg, selectModel, readNotifs } from '../store.js'
 import { can, readiness, cycleResult, RES, dtk, finalRes, needsDecision, escalation, activeMaster, RIGHTS } from '../logic.js'
 import { Page, Card, Icon, Btn, Status, Select, Field, Input, Camera, Bar, Table, jam, jamDtk, tgl, isoDay, handMarks } from '../ui.jsx'
 import { go, toast } from '../nav.js'
@@ -21,7 +21,7 @@ export function Live({ jobId }) {
     <div className="head">
       <div className="row grow" style={{ alignItems: 'end' }}>
         <div style={{ width: 300, maxWidth: '100%' }}><Select label="Pilih job" value={id} onChange={(v) => go('/live/' + v)} options={jobOpts(s)} /></div>
-        <div style={{ width: 200, maxWidth: '100%' }}><Select label="Model kendaraan" value={model} onChange={(v) => { set((x) => ({ select: { ...x.select, [id]: v } })); toast('Dipakai mulai siklus berikutnya') }} options={s.models} /></div>
+        <div style={{ width: 200, maxWidth: '100%' }}><Select label="Model kendaraan" value={model} disabled={!can(user, 'anotasi')} onChange={async (v) => { if (await selectModel(id, v)) toast('Dipakai mulai siklus berikutnya') }} options={s.models} /></div>
       </div>
       {L && <div className="row" style={{ gap: 20 }}>
         <span className="row" style={{ gap: 8 }}><Icon n="user" />{opOf(L.operatorId)?.name || 'Operator belum memindai QR'}</span>
@@ -30,10 +30,10 @@ export function Live({ jobId }) {
     </div>
   )
   if (!L) return <>{pick}<NotReady s={s} id={id} job={job} model={model} r={r} user={user} /></>
-  const now = Date.now()
+  const now = serverNow()
   const cur = L.done ? null : L.i
   const running = !L.done && !L.pause
-  const t = running ? Math.min(L.stepDur, Math.max(0, (now - L.stepStart) / 1000)) : 0
+  const t = running ? Math.min(L.stepDur ?? 3600, Math.max(0, (now - L.stepStart) / 1000)) : 0
   const end = L.done ? L.steps.at(-1).at : now
   const total = (end - L.start) / 1000
   const work = L.steps.reduce((a, x) => a + x.dur, 0) + t
@@ -52,7 +52,7 @@ export function Live({ jobId }) {
               <span className="tag small-hide" style={{ left: '55.4%', top: '10%' }}>Operator</span>
               <button className="ib" style={{ position: 'absolute', right: 16, top: 16 }} aria-label="Layar penuh" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : box.current.requestFullscreen?.())}><Icon n="besar" /></button>
               <div className="tags"><span className="tag big"><Icon n="timer" s={26} />{dtk(total)} dtk</span>
-                <span className="tag">{L.done ? 'Siklus selesai' : L.pause ? 'Jeda' : `${L.names[cur]}, yakin ${L.conf}%`}</span></div>
+                <span className="tag">{L.done ? 'Siklus selesai' : L.pause ? 'Jeda' : `${L.names[cur]}${L.conf == null ? '' : `, yakin ${L.conf}%`}`}</span></div>
             </Camera>
           </div>
           <div className="now">
@@ -133,8 +133,8 @@ export function Decisions({ cid, i }) {
   useEffect(() => { if (first) location.replace('#' + first) }, [first])
   const user = me(s), ok = can(user, 'putuskan')
   const done = cid && !cur && findCycle(s, cid)
-  const act = (res) => {
-    decide(cur.c.id, cur.i, res, note.trim())
+  const act = async (res) => {
+    if (!(await decide(cur.c.id, cur.i, res, note.trim()))) return
     setNote('')
     toast(`Langkah ${cur.i + 1} siklus ${cur.c.no} dinilai ${RES[res]}`)
     go(res === 'ng' ? `/siklus/${cur.c.id}` : '/keputusan')
@@ -142,7 +142,7 @@ export function Decisions({ cid, i }) {
   return (
     <Page icon="putus" title="Keputusan GL" sub={q.length ? `${q.length} langkah menunggu keputusan` : 'Semua sudah diputuskan'} right={<Select label="Job" value={job} onChange={(v) => { setJob(v); go('/keputusan') }} options={[['', 'Semua job'], ...jobOpts(s)]} />}>
       <div className="qg"><div className="q">{q.map((x) => {
-        const e = escalation(x.s.at, Date.now(), s.rules)
+        const e = escalation(x.s.at, serverNow(), s.rules)
         return <a key={x.c.id + x.i} href={`#/keputusan/${x.c.id}/${x.i}`} aria-current={x === cur ? 'true' : undefined}><span className="kv"><b>Langkah {x.i + 1}, siklus {x.c.no}</b><span className="small muted">{jam(x.s.at)}</span></span>
           <span className="muted">{x.s.name}, {jobOf(x.c.jobId).name}</span><br /><span className="row" style={{ gap: 14 }}><Status k={x.s.res}>{x.s.res === 'ng' ? 'AI menilai NG' : 'AI ragu'}</Status>{e > 0 && <span className="pill p-cek">{e === 2 ? 'Naik ke SH' : 'Diingatkan'}</span>}</span></a>
       })}{!q.length && <Card><div className="pad"><Status k="ok">Tidak ada antrean</Status></div></Card>}</div>
@@ -169,7 +169,8 @@ export function History() {
   const [f, setF] = useState({ job: 'panoramic', day: isoDay(Date.now()), op: '', res: '' })
   const [page, setPage] = useState(0)
   const up = (k) => (v) => { setF({ ...f, [k]: v }); setPage(0) }
-  const base = useMemo(() => s.cycles.filter((c) => (!f.job || c.jobId === f.job) && (!f.day || isoDay(c.end) === f.day) && (!f.op || c.operatorId === f.op)).sort((a, b) => b.end - a.end), [s.cycles, f])
+  const from = f.day ? new Date(f.day + 'T00:00').getTime() : 0
+  const base = useCycles({ job: f.job, op: f.op, from, to: f.day ? from + 86400000 : 0 })
   const n = { ok: 0, cek: 0, ng: 0 }
   base.forEach((c) => n[cycleResult(c.steps)]++)
   const list = base.filter((c) => !f.res || cycleResult(c.steps) === f.res)
@@ -195,8 +196,9 @@ export function History() {
 
 export function CycleDetail({ id }) {
   const s = useStore()
-  const c = findCycle(s, id)
+  const c = useCycle(id)
   const [sel, setSel] = useState(null)
+  if (c === null) return <p className="muted" role="status">Memuat siklus...</p>
   if (!c) return <Page icon="jam" title="Siklus tidak ditemukan" sub="Siklus terputus tidak dinilai dan tidak disimpan." right={<Btn onClick={() => go('/riwayat')}>Kembali ke riwayat</Btn>} />
   const first = c.steps.findIndex((x) => x.res !== 'ok')
   const i = Math.min(sel ?? Math.max(0, first), c.steps.length - 1), st = c.steps[i], r = cycleResult(c.steps)
@@ -217,7 +219,7 @@ function StepBox({ s, c, st, i }) {
       {st.decision ? <p className="muted">Diputuskan {RES[st.decision.res]} oleh {st.decision.by}, {jam(st.decision.at)}.{st.decision.note && ` Catatan: ${st.decision.note}`}</p> : <p className="muted">Belum ada keputusan GL.</p>}
       {!st.decision && ok && <div className="row"><Btn kind="ok" icon="ok" onClick={() => decide(c.id, i, 'ok', '')}>{st.res === 'ng' ? 'Ubah jadi OK' : 'Nilai OK'}</Btn><Btn kind="ng" icon="ng" onClick={() => decide(c.id, i, 'ng', '')}>{st.res === 'ng' ? 'Tetap NG' : 'Nilai NG'}</Btn></div>}
       {st.decision?.res === 'ng' && (st.closed ? <><Status k="ok">NG sudah ditutup oleh {st.closed.by}, {jam(st.closed.at)}</Status><div><p className="small muted">Penyebab</p><p>{st.closed.cause}</p></div><div><p className="small muted">Tindakan</p><p>{st.closed.action}</p></div></>
-        : ok ? <form className="gap" onSubmit={(e) => { e.preventDefault(); closeNg(c.id, i, cause.trim(), action.trim()); toast('NG ditutup') }}><Input label="Penyebab" value={cause} onChange={setCause} required placeholder="Contoh: botol primer habis" /><Input label="Tindakan" value={action} onChange={setAction} required placeholder="Contoh: primer dioles ulang" /><div><button className="btn b-main" disabled={!cause.trim() || !action.trim()}>Tutup NG</button></div></form> : <Status k="ng">NG belum ditutup</Status>)}
+        : ok ? <form className="gap" onSubmit={async (e) => { e.preventDefault(); if (await closeNg(c.id, i, cause.trim(), action.trim())) toast('NG ditutup') }}><Input label="Penyebab" value={cause} onChange={setCause} required placeholder="Contoh: botol primer habis" /><Input label="Tindakan" value={action} onChange={setAction} required placeholder="Contoh: primer dioles ulang" /><div><button className="btn b-main" disabled={!cause.trim() || !action.trim()}>Tutup NG</button></div></form> : <Status k="ng">NG belum ditutup</Status>)}
     </div></Card>
   )
 }
@@ -226,7 +228,7 @@ export function Notifs() {
   const s = useStore()
   const [k, setK] = useState('')
   const list = s.notifs.filter((n) => !k || n.kind === k), today = isoDay(Date.now())
-  const read = (id) => set((x) => ({ notifs: x.notifs.map((n) => (!id || n.id === id ? { ...n, read: true } : n)) }))
+  const read = readNotifs
   const sec = (t, l) => l.length > 0 && <><h2>{t}</h2>{l.map((n) => <Card key={n.id}><div className="pad row" style={{ flexDirection: 'row' }}><div className="grow"><Status k={n.kind}>{n.title}</Status><p className="muted">{n.text}</p></div>{!n.read && <span className="pill">Baru</span>}<span className="muted">{jam(n.at)}</span><Btn onClick={() => { read(n.id); go(n.to) }}>Buka</Btn></div></Card>)}</>
   return (
     <Page icon="bel" title="Notifikasi" sub={`${s.notifs.filter((n) => !n.read).length} belum dibaca`} right={<><Select label="Jenis" value={k} onChange={setK} options={[['', 'Semua jenis'], ['ng', 'NG'], ['cek', 'Perlu tindakan'], ['off', 'Kamera mati'], ['ok', 'Informasi']]} /><Btn onClick={() => read()}>Tandai semua dibaca</Btn></>}>

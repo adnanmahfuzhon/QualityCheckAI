@@ -1,28 +1,27 @@
+// Data untuk layar. Versi biasa membaca dari server. Versi pratinjau (mode single) menjalankan inti yang sama di browser.
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { seed, fakeObs } from './data.js'
-import { judgeStep, readiness, approveMaster, needsDecision, escalation, finalRes } from './logic.js'
+import { seed } from './data.js'
+import { createCore, compare, queueOf, openNg, findCycle } from './core.js'
+import { toast } from './nav.js'
 
-const KEY = 'qualitycheckai.v1'
-let state = load()
+export { queueOf, openNg, findCycle }
+export const LOCAL = import.meta.env.MODE === 'single'
+const KEY = 'qualitycheckai.v2'
+const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs']
+const idOf = (x) => x.id ?? x.jobId
+
+let state = null // null berarti belum masuk atau belum tersambung
+let session = { ready: LOCAL, user: null, online: true, demo: LOCAL }
+let skew = 0
+export const live = {}
 const subs = new Set()
-
-function load() {
-  try {
-    const s = JSON.parse(localStorage.getItem(KEY))
-    if (s && s.v === 1) return s
-  } catch { /* penyimpanan tidak tersedia */ }
-  return seed()
-}
-function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* tetap jalan tanpa simpan */ }
-}
-export const get = () => state
-export function set(fn) {
-  state = { ...state, ...fn(state) }
-  save()
-  subs.forEach((f) => f())
-}
-export const useStore = () => useSyncExternalStore((f) => (subs.add(f), () => subs.delete(f)), get)
+const emit = () => subs.forEach((f) => f())
+const sub = (f) => (subs.add(f), () => subs.delete(f))
+const setSession = (p) => { session = { ...session, ...p }; emit() }
+export const useStore = () => useSyncExternalStore(sub, () => state)
+export const useSession = () => useSyncExternalStore(sub, () => session)
+/** Jam server, supaya waktu langkah sama di semua layar. */
+export const now = () => Date.now() + skew
 export function useTick(ms = 200) {
   const [, n] = useState(0)
   useEffect(() => {
@@ -30,183 +29,153 @@ export function useTick(ms = 200) {
     return () => clearInterval(t)
   }, [ms])
 }
-export function resetData() {
-  const uid = state.userId
-  for (const k in live) delete live[k]
-  set(() => ({ ...seed(), userId: uid }))
-}
-
 export const jobOf = (id) => state.jobs.find((j) => j.id === id)
 export const opOf = (id) => state.operators.find((o) => o.id === id)
-export const me = (s = state) => s.users.find((u) => u.id === s.userId)
-const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+export const me = (s = state) => s?.users.find((u) => u.id === s.userId)
 
-function notify(n) {
-  return { id: uid('n'), at: Date.now(), read: false, ...n }
+/* ---------- Server ---------- */
+async function api(method, path, body) {
+  let r
+  try {
+    r = await fetch('/api/' + path, { method, ...(body && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) })
+  } catch { throw new Error('Server tidak bisa dihubungi.') }
+  const d = await r.json().catch(() => ({}))
+  if (r.ok) return d
+  if (r.status === 401 && path !== 'login') leave()
+  throw Object.assign(new Error(d.error || 'Server bermasalah. Coba lagi.'), { code: r.status })
 }
-
-/* ---------- Siklus live (simulasi) ----------
-   Ganti bagian ini dengan data dari server AI saat kamera asli sudah tersambung. */
-export const live = {}
-
-function plan() {
-  const x = Math.random()
-  return x < 0.035 ? 'cek' : x < 0.05 ? 'ng' : x < 0.055 ? 'skip' : 'ok'
+let es, retry
+function leave() {
+  es?.close(); clearTimeout(retry); es = null; state = null
+  for (const k in live) delete live[k]
+  setSession({ ready: true, user: null })
 }
-function beginStep(L, i, at) {
-  const g = L.segs[i]
-  const kind = plan()
-  L.i = i
-  L.stepStart = at
-  L.pause = 0
-  L.stepDur = kind === 'skip' ? 0.2 : +(g.target * (0.82 + Math.random() * 0.22)).toFixed(1)
-  L.conf = 86 + Math.floor(Math.random() * 11)
-  L.obs = fakeObs(L.stepDur, g.hand, kind)
-  if (kind !== 'skip') L.log.unshift({ at, text: `${L.names[i]} dimulai`, tag: 'run' })
+function merge(d) {
+  const next = { ...state }
+  for (const [k, v] of Object.entries(d)) {
+    if (!LISTS.includes(k)) { next[k] = v; continue }
+    const ch = new Map(v.map((x) => [idOf(x), x]))
+    const kept = state[k].map((x) => { const y = ch.get(idOf(x)); if (y) ch.delete(idOf(x)); return y || x })
+    next[k] = k === 'notifs' ? [...ch.values(), ...kept].slice(0, 200) : [...kept, ...ch.values()]
+  }
+  state = next
 }
-function startCycle(jobId, model, master, at) {
-  const job = jobOf(jobId)
-  const no = (state.counter[jobId] || 0) + 1
-  set((s) => ({ counter: { ...s.counter, [jobId]: no } }))
-  const op = state.operators.find((o) => o.on && o.jobId === jobId)
-  const L = { jobId, model, no, id: `${jobId}-${no}`, operatorId: op?.id || null, start: at, segs: master.segs, names: job.steps.map((s) => s.name), steps: [], log: [], masterId: master.id, idle: 0 }
-  live[jobId] = L
-  beginStep(L, 0, at)
-}
-function finishStep(L, at) {
-  const g = L.segs[L.i]
-  const j = judgeStep(L.obs, g.hand, state.rules, g.minSec)
-  const s = { name: L.names[L.i], target: g.target, dur: L.stepDur, ...j, at }
-  L.steps.push(s)
-  L.log.unshift({ at, text: s.res === 'ok' ? `${s.name} selesai` : s.reason, tag: s.res })
-  if (s.res !== 'ok') {
-    const i = L.i
-    set((st) => ({
-      notifs: [notify({ kind: s.res, title: `Langkah ${i + 1} siklus ${L.no} ${s.res === 'ng' ? 'dinilai NG' : 'perlu dicek'}`, text: `${jobOf(L.jobId).name}. ${s.reason}`, to: `/keputusan/${L.id}/${i}` }), ...st.notifs].slice(0, 200),
-      pending: { ...st.pending, [L.id]: snapshot(L, at) },
-    }))
+function connect() {
+  es?.close()
+  es = new EventSource('/api/stream')
+  es.addEventListener('full', (e) => {
+    const d = JSON.parse(e.data)
+    skew = d.now - Date.now()
+    state = { ...d.state, userId: d.userId }
+    for (const k in live) delete live[k]
+    Object.assign(live, d.live)
+    setSession({ online: true, demo: d.demo })
+  })
+  es.addEventListener('patch', (e) => { if (state) { merge(JSON.parse(e.data)); emit() } })
+  es.addEventListener('live', (e) => { const { jobId, L } = JSON.parse(e.data); if (L) live[jobId] = L; else delete live[jobId]; emit() })
+  es.onerror = () => {
+    es?.close()
+    setSession({ online: false })
+    clearTimeout(retry)
+    // sambung ulang, sekaligus memeriksa apakah sesi masih berlaku
+    retry = setTimeout(() => enter().catch(() => es?.onerror?.()), 2000)
   }
 }
-const snapshot = (L, at) => {
-  const work = L.steps.reduce((a, s) => a + s.dur, 0)
-  return { id: L.id, no: L.no, jobId: L.jobId, model: L.model, operatorId: L.operatorId, start: L.start, end: at, work, dur: (at - L.start) / 1000, idle: Math.max(0, (at - L.start) / 1000 - work), steps: L.steps, running: true }
-}
-export function advance(now = Date.now()) {
-  for (const cam of state.cameras) {
-    const { jobId } = cam
-    const model = state.select[jobId]
-    const r = readiness(state, jobId, model)
-    let L = live[jobId]
-    if (!r.cam?.on) { if (L) { drop(L); delete live[jobId] } continue }
-    if (L && now - L.stepStart > 120000) { drop(L); delete live[jobId]; L = null } // layar sempat tertidur
-    if (!L) { if (r.ready) startCycle(jobId, model, r.master, now); continue }
-    if (L.done) { if (now >= L.next) { delete live[jobId]; if (r.ready) startCycle(jobId, model, r.master, now) } continue }
-    if (L.pause) { if (now >= L.pause) beginStep(L, L.i + 1, L.pause); continue }
-    const end = L.stepStart + L.stepDur * 1000
-    if (now < end) continue
-    finishStep(L, end)
-    if (L.i === L.segs.length - 1) {
-      L.done = true
-      L.next = end + 4000
-      const { running, ...c } = snapshot(L, end)
-      set((s) => {
-        const p = { ...s.pending }
-        delete p[L.id]
-        return { pending: p, cycles: [...s.cycles, c].slice(-1500) }
-      })
-    } else L.pause = end + 200 + Math.random() * 700
-  }
-}
-function drop(L) {
-  // siklus terputus tidak dinilai, jadi tidak masuk riwayat
-  if (state.pending?.[L.id]) set((s) => { const p = { ...s.pending }; delete p[L.id]; return { pending: p } })
-}
-/** Siklus menggantung dari sesi sebelumnya dibuang. */
-if (state.pending && Object.keys(state.pending).length) { state = { ...state, pending: {} }; save() }
-
-export const allCycles = (s) => [...s.cycles, ...Object.values(s.pending || {})]
-export const findCycle = (s, id) => s.cycles.find((c) => c.id === id) || s.pending?.[id]
-export const queueOf = (s) =>
-  allCycles(s).flatMap((c) => c.steps.map((st, i) => ({ c, s: st, i })).filter((x) => needsDecision(x.s))).sort((a, b) => b.s.at - a.s.at)
-export const openNg = (s) =>
-  allCycles(s).flatMap((c) => c.steps.map((st, i) => ({ c, s: st, i })).filter((x) => x.s.decision?.res === 'ng' && !x.s.closed))
-
-export function checkReminders(now = Date.now()) {
-  const add = []
-  const remind = { ...state.remind }
-  for (const q of queueOf(state)) {
-    const k = `${q.c.id}/${q.i}`
-    const lv = escalation(q.s.at, now, state.rules)
-    if (lv > (remind[k] || 0)) {
-      remind[k] = lv
-      add.push(notify({ kind: 'cek', title: lv === 2 ? `Naik ke SH: langkah ${q.i + 1} siklus ${q.c.no}` : `Pengingat GL: langkah ${q.i + 1} siklus ${q.c.no}`, text: `${jobOf(q.c.jobId).name}. Belum diputuskan lebih dari ${lv === 2 ? state.rules.escalateMin : state.rules.remindMin} menit.`, to: `/keputusan/${k}` }))
-    }
-  }
-  if (add.length) set((s) => ({ remind, notifs: [...add, ...s.notifs] }))
+async function enter() {
+  const user = await api('GET', 'me')
+  setSession({ ready: true, user, demo: user.demo })
+  if (!user.mustChange) connect()
 }
 
-/* ---------- Tindakan pengguna ---------- */
-function patchStep(cycleId, i, fn) {
-  const L = Object.values(live).find((x) => x.id === cycleId)
-  if (L && !L.done) L.steps = L.steps.map((x, k) => (k === i ? fn(x) : x))
-  const up = (c) => (c.id === cycleId ? { ...c, steps: c.steps.map((x, k) => (k === i ? fn(x) : x)) } : c)
-  set((s) => ({ cycles: s.cycles.map(up), pending: Object.fromEntries(Object.entries(s.pending || {}).map(([k, c]) => [k, up(c)])) }))
-}
-export const decide = (cycleId, i, res, note) =>
-  patchStep(cycleId, i, (x) => ({ ...x, closed: undefined, decision: { res, note, by: me().name, at: Date.now() } }))
-export const closeNg = (cycleId, i, cause, action) =>
-  patchStep(cycleId, i, (x) => ({ ...x, closed: { cause, action, by: me().name, at: Date.now() } }))
+/* ---------- Pratinjau tanpa server ---------- */
+let core
+const keepLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* tetap jalan tanpa simpan */ } }
+if (LOCAL) {
+  let s
+  try { s = JSON.parse(localStorage.getItem(KEY)) } catch { /* penyimpanan tidak tersedia */ }
+  core = createCore(s?.v === 1 ? s : seed(), {
+    simulate: true,
+    onChange: (_, next) => { state = { ...next, userId: state.userId }; keepLocal(); emit() },
+    onLive: (jobId, L) => { if (L) live[jobId] = L; else delete live[jobId] },
+  })
+  state = { ...core.get(), userId: s?.userId || null }
+  setInterval(() => { if (me()) core.advance() }, 100)
+  setInterval(() => { if (me()) core.checkReminders() }, 5000)
+} else enter().catch(() => setSession({ ready: true }))
 
-export function newMaster(jobId, model, dur) {
-  const id = uid('m')
-  const segs = jobOf(jobId).steps.map((s) => ({ s: null, e: null, hand: s.hand, minSec: state.rules.minSec, target: s.target, area: null }))
-  set((s) => ({ masters: [...s.masters, { id, jobId, model, status: 'draft', dur, by: me().name, at: Date.now(), segs, note: '' }] }))
-  return id
+export const login = async (username, password) => { await api('POST', 'login', { username, password }); await enter() }
+export const loginLocal = (id) => { state = { ...state, userId: id }; keepLocal(); emit() }
+export async function logout() {
+  if (LOCAL) return loginLocal(null)
+  await api('POST', 'logout', {}).catch(() => {})
+  leave()
 }
-export const saveMaster = (id, p) => set((s) => ({ masters: s.masters.map((m) => (m.id === id ? { ...m, ...p } : m)) }))
-const mName = (m) => `${jobOf(m.jobId).name}, ${m.model}`
-export function sendMaster(id) {
-  const m = state.masters.find((x) => x.id === id)
-  saveMaster(id, { status: 'review', note: '', at: Date.now(), by: me().name })
-  set((s) => ({ notifs: [notify({ kind: 'cek', title: `Master ${mName(m)} menunggu persetujuan`, text: `Dibuat oleh ${me().name}.`, to: `/review/${id}` }), ...s.notifs] }))
+export const changePassword = async (old, next) => { await api('POST', 'password', { old, next }); if (session.user.mustChange) await enter() }
+
+/* ---------- Tindakan ---------- */
+/** Menjalankan tindakan. Kalau gagal, alasannya ditampilkan dan hasilnya false. */
+async function act(action, args) {
+  try {
+    if (LOCAL) return core.act(me(), action, args) ?? true
+    return (await api('POST', 'do', { action, args })).value ?? true
+  } catch (e) { toast(e.message); return false }
 }
-export function approve(id) {
-  const m = state.masters.find((x) => x.id === id)
-  set((s) => ({ masters: approveMaster(s.masters, id, me().name, Date.now()), notifs: [notify({ kind: 'ok', title: `Master ${mName(m)} disetujui`, text: `Disetujui oleh ${me().name}.`, to: `/review/${id}` }), ...s.notifs] }))
+export const decide = (cycleId, i, res, note) => act('decide', { cycleId, i, res, note })
+export const closeNg = (cycleId, i, cause, action) => act('closeNg', { cycleId, i, cause, action })
+export const selectModel = (jobId, model) => act('selectModel', { jobId, model })
+export const newMaster = (jobId, model, dur) => act('newMaster', { jobId, model, dur })
+export function saveSeg(id, k, patch) {
+  // langsung terlihat di layar, lalu dikirim
+  if (!LOCAL) { state = { ...state, masters: state.masters.map((m) => (m.id === id ? { ...m, segs: m.segs.map((g, n) => (n === k ? { ...g, ...patch } : g)) } : m)) }; emit() }
+  segQueue = segQueue.then(() => act('saveSeg', { id, k, patch }))
+  return segQueue
 }
-export function giveBack(id, note) {
-  const m = state.masters.find((x) => x.id === id)
-  saveMaster(id, { status: 'draft', note })
-  set((s) => ({ notifs: [notify({ kind: 'ng', title: `Master ${mName(m)} dikembalikan`, text: note, to: `/anotasi/${id}` }), ...s.notifs] }))
-}
-export function setCamera(jobId, p) {
-  const was = state.cameras.find((c) => c.jobId === jobId)
-  set((s) => ({
-    cameras: was ? s.cameras.map((c) => (c.jobId === jobId ? { ...c, ...p } : c)) : [...s.cameras, { jobId, on: true, url: '', since: Date.now(), ...p }],
-    notifs: was && p.on !== undefined && p.on !== was.on
-      ? [notify({ kind: p.on ? 'ok' : 'off', title: `Kamera ${jobOf(jobId).name} ${p.on ? 'menyala lagi' : 'mati'}`, text: p.on ? 'Pemantauan dilanjutkan.' : 'Pemantauan dijeda sampai kamera menyala.', to: `/posisi/${jobId}` }), ...s.notifs]
-      : s.notifs,
-  }))
+let segQueue = Promise.resolve()
+export const sendMaster = async (id) => { await segQueue; return act('sendMaster', { id }) }
+export const approve = (id) => act('approve', { id })
+export const giveBack = (id, note) => act('giveBack', { id, note })
+export const saveSteps = (jobId, steps) => act('saveSteps', { jobId, steps })
+export const setCamera = (jobId, p) => act('setCamera', { jobId, ...p })
+export const scan = (p) => act('scan', p)
+export const saveOperator = (o) => act('saveOperator', o)
+export const saveUser = (u) => act('saveUser', u)
+export const saveRules = (r) => act('saveRules', r)
+export const setTrial = (jobId, model, used) => act('setTrial', { jobId, model, used })
+export const readNotifs = (id) => act('readNotifs', { id })
+export async function resetData() {
+  if (LOCAL) { const { userId, ...s } = seed(); for (const k in live) delete live[k]; core.reset(s); state = { ...core.get(), userId: state.userId }; keepLocal(); emit(); return true }
+  try { await api('POST', 'reset', {}); return true } catch (e) { toast(e.message); return false }
 }
 
-/** Perbandingan AI dengan GL per job dan model kendaraan. */
-export function compare(s) {
-  const by = {}
-  for (const m of s.masters.filter((x) => x.status !== 'archived')) by[`${m.jobId}|${m.model}`] ??= { jobId: m.jobId, model: m.model, ng: 0, same: 0, cek: 0, n: 0 }
-  for (const c of s.cycles) {
-    const k = by[`${c.jobId}|${c.model}`]
-    if (!k) continue
-    k.n++
-    for (const st of c.steps) {
-      if (!st.decision) continue
-      if (st.res === 'cek') k.cek++
-      else { k.ng++; if (finalRes(st) === st.res) k.same++ }
-    }
-  }
-  return Object.values(by)
+/** Riwayat lengkap ada di server. Layar hanya memegang siklus terbaru. */
+export function useCycles({ job = '', op = '', from = 0, to = 0 }) {
+  const s = useStore(), [list, setList] = useState(null), [n, setN] = useState(0)
+  useEffect(() => { if (LOCAL) return; const t = setInterval(() => setN((x) => x + 1), 15000); return () => clearInterval(t) }, [])
+  useEffect(() => {
+    if (LOCAL) return
+    let on = true
+    api('GET', `cycles?${new URLSearchParams({ job, op, from, ...(to && { to }) })}`).then((x) => on && setList(x)).catch((e) => on && toast(e.message))
+    return () => { on = false }
+  }, [job, op, from, to, n])
+  const fit = (c) => (!job || c.jobId === job) && (!op || c.operatorId === op) && c.end >= from && (!to || c.end < to)
+  if (LOCAL) return s.cycles.filter(fit).sort((a, b) => b.end - a.end)
+  // siklus di layar lebih baru daripada hasil ambil terakhir, misalnya sesudah GL memutuskan
+  const mine = new Map(s.cycles.filter(fit).map((c) => [c.id, c]))
+  for (const c of list || []) if (!mine.has(c.id)) mine.set(c.id, c)
+  return [...mine.values()].sort((a, b) => b.end - a.end)
+}
+export function useCycle(id) {
+  const s = useStore(), here = findCycle(s, id), [far, setFar] = useState(null)
+  useEffect(() => { if (LOCAL || here) return; api('GET', `cycle?${new URLSearchParams({ id })}`).then(setFar).catch(() => setFar(false)) }, [id, !here])
+  return here || (LOCAL ? false : far?.id === id || far === false ? far : null)
+}
+export function useCompare() {
+  const s = useStore(), [r, setR] = useState([])
+  useEffect(() => { if (!LOCAL) api('GET', 'compare').then(setR).catch((e) => toast(e.message)) }, [s.masters])
+  return LOCAL ? compare(s.masters, s.cycles) : r
 }
 
-/* ---------- Rekaman video, disimpan di browser ---------- */
+/* ---------- Rekaman video ---------- */
 const mem = {}
 const idb = () => new Promise((ok, no) => {
   const r = indexedDB.open('qualitycheckai', 1)
@@ -215,10 +184,21 @@ const idb = () => new Promise((ok, no) => {
   r.onerror = () => no(r.error)
 })
 export async function putVideo(id, blob) {
+  if (!LOCAL) {
+    const r = await fetch('/api/video/' + id, { method: 'PUT', headers: { 'content-type': blob.type }, body: blob }).catch(() => null)
+    if (!r?.ok) { toast((await r?.json().catch(() => null))?.error || 'Video gagal dikirim ke server.'); return false }
+    return true
+  }
   mem[id] = blob
   try { const d = await idb(); d.transaction('video', 'readwrite').objectStore('video').put(blob, id) } catch { /* tetap ada di memori */ }
+  return true
 }
 export async function getVideo(id) {
+  if (!LOCAL) {
+    if (!state.masters.find((m) => m.id === id)?.video) return null
+    const r = await fetch('/api/video/' + id).catch(() => null)
+    return r?.ok ? r.blob() : null
+  }
   if (mem[id]) return mem[id]
   try {
     const d = await idb()

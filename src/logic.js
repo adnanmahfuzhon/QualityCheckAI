@@ -13,14 +13,15 @@ export const DEFAULT_RULES = {
 }
 
 export const RIGHTS = {
-  lihat: { label: 'Melihat live dan riwayat', roles: ['Admin', 'SH', 'GL', 'Pemantau'] },
+  lihat: { label: 'Melihat live dan riwayat', roles: ['Admin', 'SH', 'GL', 'Pemantau', 'Stasiun'] },
+  pindai: { label: 'Memindai QR operator', roles: ['Admin', 'SH', 'GL', 'Stasiun'] },
   putuskan: { label: 'Memutuskan hasil dan menutup NG', roles: ['SH', 'GL'] },
   anotasi: { label: 'Merekam dan membuat anotasi', roles: ['Admin', 'SH', 'GL'] },
   setujui: { label: 'Menyetujui master', roles: ['SH', 'GL'] },
   atur: { label: 'Mengatur kamera, model AI, dan pengguna', roles: ['Admin'] },
 }
-export const ROLES = ['Admin', 'SH', 'GL', 'Pemantau']
-export const can = (user, right) => !!user && RIGHTS[right].roles.includes(user.role)
+export const ROLES = ['Admin', 'SH', 'GL', 'Pemantau', 'Stasiun']
+export const can = (user, right) => !!user && !user.off && RIGHTS[right].roles.includes(user.role)
 
 export const dtk = (n) => n.toFixed(1).replace('.', ',')
 

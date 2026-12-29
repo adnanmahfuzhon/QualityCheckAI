@@ -6,27 +6,65 @@ Job uji coba pertama: pemasangan kaca panoramic di mobil.
 
 ## Status versi ini
 
-Versi pertama berjalan di browser saja. Yang **sudah bekerja**: seluruh alur layar, aturan penilaian, rekam video dari kamera perangkat, anotasi, persetujuan master, keputusan GL, penutupan NG, riwayat, dan unduh Excel.
+**Sudah bekerja:** server dan database, login dengan kata sandi, hak akses per peran yang dijaga server, pemantauan live yang sama di semua layar, rekam dan simpan video master, anotasi, persetujuan master, keputusan GL, penutupan NG, pengingat GL dan SH, scan QR operator, riwayat, dan unduh Excel.
 
-Yang **masih contoh atau belum ada**:
-
-- Gambar live dan hasil AI adalah simulasi (`src/store.js`, bagian "Siklus live").
-- Nama orang, langkah kerja, dan target waktu adalah contoh (`src/data.js`).
-- Data disimpan di browser masing-masing. Belum ada server, kata sandi, sambungan kamera RTSP, pemindai QR, atau pengiriman ke SW Observation.
-- Pergeseran kamera belum dideteksi otomatis.
+**Belum ada:** sambungan kamera RTSP, program AI yang membaca gambar, klip video per langkah, jadwal produksi, deteksi kamera bergeser, dan pengiriman ke SW Observation. Gambar di layar live masih gambar contoh.
 
 ## Menjalankan
 
+Butuh Node.js 22.13 atau lebih baru.
+
 ```bash
 npm install
-npm run dev      # buka alamat yang muncul
-npm test         # uji aturan penilaian
-npm run build    # hasil di dist/
+npm run demo     # data contoh dan AI simulasi, buka http://localhost:8080
 ```
+
+Kata sandi awal muncul di terminal saat pertama dijalankan. Untuk data asli:
+
+```bash
+npm run build
+npm start        # hanya ada pengguna "admin", kata sandinya wajib diganti saat pertama masuk
+```
+
+| Pengaturan | Isi |
+|---|---|
+| `PORT` | Port server, bawaan 8080 |
+| `DATA_DIR` | Folder database dan video, bawaan `data/`. Folder ini yang perlu dicadangkan. |
+| `INITIAL_PASSWORD` | Kata sandi awal. Kalau kosong, dibuat acak. |
+| `AI_KEY` | Kunci untuk program AI. Kalau kosong, pintu AI tertutup. |
+| `HTTPS=1` | Pakai kalau server ada di belakang alamat https |
+
+Browser hanya membuka kamera (rekam master dan scan QR) lewat `https` atau `localhost`. Jangan simpan kata sandi, kunci, nama asli, atau video pabrik di repo ini.
+
+Pengembangan: jalankan `npm run server` dan `npm run dev` di dua terminal. `npm test` menguji aturan, inti, dan server.
+
+## Susunan kode
+
+| Berkas | Isi |
+|---|---|
+| `src/logic.js` | Aturan penilaian dan hak akses |
+| `src/core.js` | Data, siklus live, dan semua tindakan. Dipakai server dan pratinjau. |
+| `server/` | HTTP, login, SQLite, video |
+| `src/store.js` | Penghubung layar dengan server |
+| `src/screens/` | Layar |
+
+## Menyambungkan program AI
+
+Program AI berdiri sendiri, jadi modelnya bisa diganti tanpa mengubah aplikasi. Ia mengirim **pengamatan** ke `POST /api/ai` dengan header `Authorization: Bearer <AI_KEY>`. Penilaian OK, NG, atau Perlu dicek dihitung server.
+
+```json
+{"type":"start","jobId":"panoramic"}
+{"type":"step","jobId":"panoramic","step":1,"conf":92}
+{"type":"step-end","jobId":"panoramic","step":1,"dur":7.8,"obs":{"left":3.1,"right":4.0,"hiddenLeft":0,"hiddenRight":0}}
+{"type":"end","jobId":"panoramic"}
+{"type":"camera","jobId":"panoramic","on":false}
+```
+
+Jawaban `start` berisi area kerja dan aturan tiap langkah dari master. `obs` adalah detik tangan berada di area kerja dan detik tangan tidak terlihat. Langkah yang dilompati dinilai NG. Siklus tanpa kabar selama 5 menit dibuang.
 
 ## Aturan bisnis
 
-Semua aturan ada di `src/logic.js` dan diuji di `test/logic.test.js`.
+Semua aturan ada di `src/logic.js` dan diuji di `test/`.
 
 | Aturan | Isi |
 |---|---|
@@ -39,3 +77,4 @@ Semua aturan ada di `src/logic.js` dan diuji di `test/logic.test.js`.
 | Lewat target waktu | Dicatat, bukan NG. |
 | Model kendaraan | Selama uji coba dipilih manual. Model tanpa master tidak dinilai. |
 | Koreksi GL | Menambah data latih, tidak mengubah master. |
+| Peran Stasiun | Untuk tablet di area kerja. Hanya bisa melihat live dan memindai QR. |

@@ -3,52 +3,84 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource/ibm-plex-sans/latin-400.css'
 import '@fontsource/ibm-plex-sans/latin-600.css'
 import './style.css'
-import { useStore, set, me, advance, checkReminders, queueOf } from './store.js'
-import { Icon, Btn, Select, Camera } from './ui.jsx'
-import { go, onToast } from './nav.js'
+import { useStore, useSession, LOCAL, me, login, loginLocal, logout, changePassword, queueOf } from './store.js'
+import { Icon, Btn, Select, Input, Modal } from './ui.jsx'
+import foto from './assets/login.jpg'
+import { go, toast, onToast } from './nav.js'
 import { Live, Cameras, Decisions, History, CycleDetail, Notifs } from './screens/monitor.jsx'
 import { Masters, Record, Annotate, Review, CameraPos, Operators, ModelAI, Users } from './screens/manage.jsx'
+import { Scan } from './screens/scan.jsx'
+import { can } from './logic.js'
 
-const NAV = [['live', 'Live', 'live'], ['kamera', 'Semua kamera', 'grid'], ['keputusan', 'Keputusan GL', 'putus'], ['riwayat', 'Riwayat', 'jam'], ['notifikasi', 'Notifikasi', 'bel'], ['master', 'SOP dan master', 'list'], ['posisi', 'Posisi kamera', 'pin'], ['operator', 'Operator', 'user'], ['model', 'Model AI', 'cpu'], ['pengguna', 'Pengguna', 'users']]
+const NAV = [['live', 'Live', 'live'], ['kamera', 'Semua kamera', 'grid'], ['keputusan', 'Keputusan GL', 'putus'], ['riwayat', 'Riwayat', 'jam'], ['notifikasi', 'Notifikasi', 'bel'], ['master', 'SOP dan master', 'list'], ['posisi', 'Posisi kamera', 'pin'], ['pindai', 'Scan QR', 'qr'], ['operator', 'Operator', 'user'], ['model', 'Model AI', 'cpu'], ['pengguna', 'Pengguna', 'users']]
 const PARENT = { siklus: 'riwayat', rekam: 'master', anotasi: 'master', review: 'master' }
 const SCREENS = {
   live: (a) => <Live jobId={a} />, kamera: () => <Cameras />, keputusan: (a, b) => <Decisions key={a + b} cid={a} i={b} />, riwayat: () => <History />, siklus: (a) => <CycleDetail key={a} id={a} />, notifikasi: () => <Notifs />,
-  master: () => <Masters />, rekam: (a, b) => <Record key={a + b} jobId={a} model={b} />, anotasi: (a) => <Annotate id={a} />, review: (a) => <Review id={a} />, posisi: (a) => <CameraPos jobId={a} />, operator: () => <Operators />, model: () => <ModelAI />, pengguna: () => <Users />,
+  master: () => <Masters />, rekam: (a, b) => <Record key={a + b} jobId={a} model={b} />, anotasi: (a) => <Annotate id={a} />, review: (a) => <Review id={a} />, posisi: (a) => <CameraPos jobId={a} />, operator: () => <Operators />, pindai: (a) => <Scan key={a} jobId={a} />, model: () => <ModelAI />, pengguna: () => <Users />,
 }
 const route = () => location.hash.replace(/^#\//, '').split('/').map((x) => { try { return decodeURIComponent(x) } catch { return x } })
 
+function Shell({ onSubmit, title, sub, children }) {
+  const [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault(); setErr(''); setBusy(true)
+    try { await onSubmit() } catch (x) { setErr(x.message) }
+    setBusy(false)
+  }
+  return <div className="login"><form onSubmit={submit}>
+    <span className="logo"><Icon n="scan" s={32} /></span><div><h1>{title}</h1><p className="muted">{sub}</p></div>
+    {children(busy)}{err && <p className="err" role="alert">{err}</p>}</form><img src={foto} alt="" /></div>
+}
 function Login() {
   const s = useStore()
-  const [id, setId] = useState(s.users[0].id)
-  return <div className="login"><form onSubmit={(e) => { e.preventDefault(); set((x) => ({ userId: id, users: x.users.map((u) => (u.id === id ? { ...u, last: Date.now() } : u)) })); if (!route()[0]) go('/live') }}>
-    <span className="logo"><Icon n="scan" s={32} /></span><div><h1>QualityCheckAI</h1><p className="muted">Masuk untuk memantau pekerjaan secara live.</p></div>
-    <Select label="Masuk sebagai" value={id} onChange={setId} options={s.users.map((u) => [u.id, `${u.name}, ${u.role}`])} /><button className="btn b-main">Masuk</button>
-    <p className="small muted">Versi uji coba. Nama, video, dan hasil AI masih contoh. Kata sandi dipasang bersama server.</p></form><Camera label="Contoh pemantauan" skeleton={false} /></div>
+  const [id, setId] = useState(LOCAL ? s.users[0].id : ''), [pw, setPw] = useState('')
+  const enter = async () => { if (LOCAL) loginLocal(id); else await login(id, pw) }
+  return <Shell title="QualityCheckAI" sub="Masuk untuk memantau pekerjaan secara live." onSubmit={enter}>{(busy) => <>
+    {LOCAL ? <Select label="Masuk sebagai" value={id} onChange={setId} options={s.users.map((u) => [u.id, `${u.name}, ${u.role}`])} />
+      : <><Input label="Nama masuk" value={id} onChange={setId} required autoFocus autoComplete="username" autoCapitalize="none" /><Input label="Kata sandi" type="password" value={pw} onChange={setPw} required autoComplete="current-password" /></>}
+    <button className="btn b-main" disabled={busy}>{busy ? 'Memeriksa...' : 'Masuk'}</button>
+    <p className="small muted">{LOCAL ? 'Versi pratinjau. Nama, video, dan hasil AI masih contoh.' : 'Lupa kata sandi? Hubungi admin platform.'}</p></>}</Shell>
+}
+function PasswordFields({ v, set }) {
+  const up = (k) => (x) => set({ ...v, [k]: x })
+  return <><Input label="Kata sandi lama" type="password" value={v.old} onChange={up('old')} required autoComplete="current-password" /><Input label="Kata sandi baru" type="password" value={v.next} onChange={up('next')} required minLength={8} autoComplete="new-password" hint="Minimal 8 huruf" /><Input label="Ulangi kata sandi baru" type="password" value={v.again} onChange={up('again')} required autoComplete="new-password" /></>
+}
+const submitPassword = async (v) => { if (v.next !== v.again) throw new Error('Kata sandi baru dan ulangannya belum sama.'); await changePassword(v.old, v.next); toast('Kata sandi diganti') }
+function FirstPassword() {
+  const [v, set] = useState({ old: '', next: '', again: '' })
+  return <Shell title="Ganti kata sandi" sub="Kata sandi awal hanya untuk masuk pertama kali." onSubmit={() => submitPassword(v)}>{(busy) => <><PasswordFields v={v} set={set} /><button className="btn b-main" disabled={busy}>Simpan</button><Btn onClick={logout}>Keluar</Btn></>}</Shell>
+}
+function PasswordModal({ onClose }) {
+  const [v, set] = useState({ old: '', next: '', again: '' }), [err, setErr] = useState('')
+  return <Modal title="Ganti kata sandi" onClose={onClose}><form onSubmit={async (e) => { e.preventDefault(); try { await submitPassword(v); onClose() } catch (x) { setErr(x.message) } }}><PasswordFields v={v} set={set} />{err && <p className="err" role="alert">{err}</p>}<button className="btn b-main">Simpan</button></form></Modal>
 }
 
 function App() {
-  const s = useStore()
+  const s = useStore(), ses = useSession(), [pw, setPw] = useState(false)
   const [r, setR] = useState(route), [open, setOpen] = useState(false), [msg, setMsg] = useState('')
   const user = me(s)
   useEffect(() => { const f = () => { setR(route()); setOpen(false); scrollTo(0, 0) }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
   useEffect(() => { let t; onToast((x) => { setMsg(x); clearTimeout(t); t = setTimeout(() => setMsg(''), 3500) }) }, [])
   useEffect(() => { if (!open) return; const f = (e) => e.key === 'Escape' && setOpen(false); addEventListener('keydown', f); return () => removeEventListener('keydown', f) }, [open])
-  if (!user) return <Login />
-  const page = SCREENS[r[0]] ? r[0] : 'live', act = PARENT[page] || page, label = NAV.find((n) => n[0] === act)[1]
+  const note = msg && <div className="toast" role="status">{msg}</div>
+  if (!LOCAL && ses.user?.mustChange) return <><FirstPassword />{note}</>
+  if (!user) return ses.ready && !ses.user ? <><Login />{note}</> : <p className="muted" style={{ padding: 24 }} role="status">{ses.online ? 'Memuat data...' : 'Server tidak bisa dihubungi. Mencoba lagi...'}</p>
+  // tablet di area kerja hanya memakai live dan scan
+  const menu = NAV.filter(([k]) => (user.role === 'Stasiun' ? ['pindai', 'live'].includes(k) : k !== 'pindai' || can(user, 'pindai')))
+  const allowed = SCREENS[r[0]] && menu.some(([k]) => k === (PARENT[r[0]] || r[0]))
+  const page = allowed ? r[0] : user.role === 'Stasiun' ? 'pindai' : 'live', act = PARENT[page] || page, label = NAV.find((n) => n[0] === act)[1]
   const badge = { keputusan: queueOf(s).length, notifikasi: s.notifs.filter((n) => !n.read).length }
   const on = s.cameras.filter((c) => c.on).length, off = s.cameras.length - on
   return (
     <div className="app" onClick={(e) => open && !e.target.closest('.side,.top') && setOpen(false)}>
       <div className="top"><button className="ib" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}><Icon n="menu" /></button>{label}</div>
       <nav className={`side ${open ? 'open' : ''}`} aria-label="Menu utama"><div className="brand"><span><Icon n="scan" s={24} /></span>QualityCheckAI</div>
-        {NAV.map(([k, t, i]) => <a key={k} href={`#/${k}`} aria-current={k === act ? 'page' : undefined}><Icon n={i} s={20} />{t}{badge[k] > 0 && <em>{badge[k]}</em>}</a>)}
-        <div className="sys"><div><span className="dot" style={{ background: `var(--${off ? 'cek' : 'ok'})` }} /><b>{on} dari {s.cameras.length} kamera</b><br /><span className="muted">{off ? `${off} kamera mati` : 'Semua menyala'}</span></div><div className="muted">{user.name}, {user.role}<br /><button onClick={() => set(() => ({ userId: null }))}>Keluar</button></div></div></nav>
-      <main>{SCREENS[page](r[1], r[2])}</main>
-      {msg && <div className="toast" role="status">{msg}</div>}
+        {menu.map(([k, t, i]) => <a key={k} href={`#/${k}`} aria-current={k === act ? 'page' : undefined}><Icon n={i} s={20} />{t}{badge[k] > 0 && <em>{badge[k]}</em>}</a>)}
+        <div className="sys"><div><span className="dot" style={{ background: `var(--${off ? 'cek' : 'ok'})` }} /><b>{on} dari {s.cameras.length} kamera</b><br /><span className="muted">{off ? `${off} kamera mati` : 'Semua menyala'}</span></div><div className="muted">{user.name}, {user.role}<br /><button onClick={logout}>Keluar</button>{!LOCAL && <><br /><button onClick={() => setPw(true)}>Ganti kata sandi</button></>}</div></div></nav>
+      <main>{!ses.online && <div className="card bad" role="alert"><div className="pad"><b>Sambungan ke server terputus</b><p className="muted">Gambar dan data di layar ini tidak bergerak. Sedang mencoba menyambung lagi.</p></div></div>}{SCREENS[page](r[1], r[2])}</main>
+      {note}{pw && <PasswordModal onClose={() => setPw(false)} />}
     </div>
   )
 }
 
-setInterval(() => { if (me()) advance() }, 100)
-setInterval(() => { if (me()) checkReminders() }, 5000)
 createRoot(document.getElementById('root')).render(<StrictMode><App /></StrictMode>)

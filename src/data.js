@@ -124,11 +124,12 @@ export function seed(now = Date.now()) {
       { id: 'o5', nik: '100267', name: 'Bagas Hidayat', shift: 'Malam', jobId: 'depan', on: false },
     ],
     users: [
-      { id: 'u1', name: 'Sinta Maharani', role: 'GL', area: 'Trim 2', last: now - 3600000 },
-      { id: 'u2', name: 'Hendra Kusuma', role: 'SH', area: 'Semua area', last: now - 7200000 },
-      { id: 'u3', name: 'Mira Anggraini', role: 'Admin', area: 'Semua area', last: now - D },
-      { id: 'u4', name: 'Arif Setiawan', role: 'GL', area: 'Trim 1', last: now - D },
-      { id: 'u5', name: 'Lina Permata', role: 'Pemantau', area: 'Semua area', last: now - 2 * D },
+      { id: 'u1', username: 'sinta', name: 'Sinta Maharani', role: 'GL', area: 'Trim 2', last: now - 3600000 },
+      { id: 'u2', username: 'hendra', name: 'Hendra Kusuma', role: 'SH', area: 'Semua area', last: now - 7200000 },
+      { id: 'u3', username: 'mira', name: 'Mira Anggraini', role: 'Admin', area: 'Semua area', last: now - D },
+      { id: 'u4', username: 'arif', name: 'Arif Setiawan', role: 'GL', area: 'Trim 1', last: now - D },
+      { id: 'u5', username: 'lina', name: 'Lina Permata', role: 'Pemantau', area: 'Semua area', last: now - 2 * D },
+      { id: 'u6', username: 'stasiun1', name: 'Tablet Trim 2', role: 'Stasiun', area: 'Trim 2', last: null },
     ],
     notifs: [
       ...queue.map(({ c, s, i }) => ({ id: `n-${c.id}-${i}`, kind: s.res, title: `Langkah ${i + 1} siklus ${c.no} ${s.res === 'ng' ? 'dinilai NG' : 'perlu dicek'}`, text: `${job(c.jobId).name}. ${s.reason}`, at: c.end, to: `/keputusan/${c.id}/${i}`, read: false })),
@@ -142,3 +143,9 @@ export function seed(now = Date.now()) {
     userId: null,
   }
 }
+
+/** Isi awal server tanpa data contoh: job dan aturan ada, sisanya diisi lewat aplikasi. */
+export const emptySeed = () => ({
+  v: 1, rules: DEFAULT_RULES, jobs: JOBS, models: MODELS, cameras: [], masters: [], cycles: [], trial: {}, operators: [], users: [], notifs: [], remind: {}, counter: {},
+  select: Object.fromEntries(JOBS.map((j) => [j.id, MODELS[0]])),
+})

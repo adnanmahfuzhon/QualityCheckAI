@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
-import { useStore, useTick, jobOf, set, me, newMaster, saveMaster, sendMaster, approve, giveBack, setCamera, compare, putVideo, getVideo, resetData } from '../store.js'
+import { useStore, useTick, useCycles, useCompare, useSession, LOCAL, jobOf, me, newMaster, saveSeg, sendMaster, approve, giveBack, setCamera, saveSteps, scan, saveOperator, saveUser, saveRules, setTrial, putVideo, getVideo, resetData } from '../store.js'
 import { can, readiness, annotationIssues, activeMaster, HANDS, RIGHTS, ROLES, dtk } from '../logic.js'
 import { Page, Card, Icon, Btn, Status, Select, Input, Camera, Table, Modal, jam, tgl } from '../ui.jsx'
 import { go, toast } from '../nav.js'
@@ -65,9 +65,10 @@ export function Record({ jobId, model: m0 }) {
     if (dur < job.steps.length * 0.5) { setErr('Rekaman terlalu pendek untuk 1 siklus. Lanjutkan merekam sampai semua langkah selesai.'); return }
     let blob
     if (rec.mr) blob = await new Promise((ok) => { rec.mr.onstop = () => ok(new Blob(rec.chunks, { type: rec.mr.mimeType })); rec.mr.stop() })
-    const mid = newMaster(id, model, dur)
-    if (blob) await putVideo(mid, blob)
     setRec(null)
+    const mid = await newMaster(id, model, dur)
+    if (!mid) return
+    if (blob) await putVideo(mid, blob)
     go('/anotasi/' + mid)
   }
   const locked = s.masters.some((m) => m.jobId === id)
@@ -89,7 +90,7 @@ export function Record({ jobId, model: m0 }) {
 function StepsEditor({ job, onClose }) {
   const [l, setL] = useState(job.steps.map((x) => ({ ...x, key: uid() })))
   const up = (i, p) => setL(l.map((x, k) => (k === i ? { ...x, ...p } : x)))
-  return <Modal wide title={`Langkah ${job.name}`} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); set((s) => ({ jobs: s.jobs.map((j) => (j.id === job.id ? { ...j, steps: l.map(({ key, ...x }) => ({ ...x, name: x.name.trim(), target: +x.target })) } : j)) })); toast('Langkah disimpan'); onClose() }}>
+  return <Modal wide title={`Langkah ${job.name}`} onClose={onClose}><form onSubmit={async (e) => { e.preventDefault(); if (await saveSteps(job.id, l.map(({ name, target, hand }) => ({ name, target: +target, hand })))) { toast('Langkah disimpan'); onClose() } }}>
     {l.map((x, i) => <div key={x.key} className="row" style={{ alignItems: 'end', flexWrap: 'nowrap' }}><div className="grow"><Input label={`Langkah ${i + 1}`} value={x.name} required onChange={(name) => up(i, { name })} /></div><div style={{ width: 100 }}><Input label="Target (dtk)" type="number" min="0.5" step="0.1" required value={x.target} onChange={(target) => up(i, { target })} /></div><button type="button" className="ib" aria-label={`Hapus langkah ${i + 1}`} disabled={l.length < 2} onClick={() => setL(l.filter((_, k) => k !== i))}><Icon n="tutup" /></button></div>)}
     <div className="row between"><Btn onClick={() => setL([...l, { name: '', target: 5, hand: 'both', key: uid() }])}>Tambah langkah</Btn><button className="btn b-main">Simpan</button></div></form></Modal>
 }
@@ -124,7 +125,7 @@ function AnnotateForm({ s, m }) {
   const [skel, setSkel] = useState(true), [drag, setDrag] = useState(null)
   const p = usePlayer(m.id, m.dur)
   const g = m.segs[i], done = m.segs.filter((x) => x.e != null && x.area).length, issues = annotationIssues(m.segs, job.steps)
-  const up = (patch, k = i) => saveMaster(m.id, { segs: m.segs.map((x, n) => (n === k ? { ...x, ...patch } : x)) })
+  const up = (patch, k = i) => saveSeg(m.id, k, patch)
   const pt = (e) => { const b = e.currentTarget.getBoundingClientRect(); const c = (v) => Math.max(0, Math.min(1, v)); return { x: c((e.clientX - b.left) / b.width), y: c((e.clientY - b.top) / b.height) } }
   const rect = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) })
   const pick = (k) => { setI(k); if (m.segs[k].s != null) p.seek(m.segs[k].s) }
@@ -132,7 +133,7 @@ function AnnotateForm({ s, m }) {
   const finish = () => { const t = +p.t.toFixed(1); const from = g.s ?? (i ? m.segs[i - 1].e : 0) ?? 0; if (t <= from) return toast('Geser video ke waktu setelah langkah dimulai'); up({ s: from, e: t }); if (g.area && i < m.segs.length - 1) setI(i + 1) }
   const prev = i > 0 && m.segs[i - 1].area
   return (
-    <Page icon="list" title={`Anotasi ${job.name}`} sub={`${m.model}, 1 siklus, ${done} dari ${job.steps.length} langkah selesai`} right={<><Btn onClick={() => { toast('Draf disimpan'); go('/master') }}>Simpan draf</Btn><Btn kind="main" disabled={!!issues.length || !ok} onClick={() => { sendMaster(m.id); toast('Dikirim ke GL'); go('/master') }}>Kirim ke GL</Btn></>}>
+    <Page icon="list" title={`Anotasi ${job.name}`} sub={`${m.model}, 1 siklus, ${done} dari ${job.steps.length} langkah selesai`} right={<><Btn onClick={() => { toast('Draf disimpan'); go('/master') }}>Simpan draf</Btn><Btn kind="main" disabled={!!issues.length || !ok} onClick={async () => { if (await sendMaster(m.id)) { toast('Dikirim ke GL'); go('/master') } }}>Kirim ke GL</Btn></>}>
       {m.note && <Card className="warn"><div className="pad"><Status k="cek">Dikembalikan GL</Status><p>{m.note}</p></div></Card>}
       <div className="gw"><div className="gap">
         <Camera className="round draw" src={p.video} skeleton={skel && !p.url} area={drag ? rect(drag.a, drag.b) : g.area} label="Video anotasi, geser untuk menggambar area kerja"
@@ -160,10 +161,10 @@ function ReviewForm({ s, m }) {
   const [note, setNote] = useState(''), [ask, setAsk] = useState(false), [need, setNeed] = useState(false)
   const job = jobOf(m.jobId), p = usePlayer(m.id, m.dur), user = me(s), ok = can(user, 'setujui') && m.status === 'review'
   const i = Math.max(0, m.segs.findIndex((g) => g.s != null && p.t >= g.s && p.t < g.e)), old = activeMaster(s.masters, m.jobId, m.model)
-  const yes = () => { approve(m.id); toast('Master disetujui'); go('/master') }
+  const yes = async () => { if (await approve(m.id)) { toast('Master disetujui'); go('/master') } }
   const [k, l] = MS[m.status]
   return (
-    <Page icon="list" title={`${m.status === 'review' ? 'Review master' : 'Master'} ${job.name}`} sub={`${m.model}, dibuat oleh ${m.by}, ${tgl(m.at)} ${jam(m.at)}`} right={ok ? <><Btn onClick={() => { if (!note.trim()) return setNeed(true); giveBack(m.id, note.trim()); toast('Dikembalikan'); go('/master') }}>Kembalikan</Btn><Btn kind="main" onClick={() => (old ? setAsk(true) : yes())}>Setujui jadi master</Btn></> : <Status k={k}>{l}{m.approvedBy ? ` oleh ${m.approvedBy}` : ''}</Status>}>
+    <Page icon="list" title={`${m.status === 'review' ? 'Review master' : 'Master'} ${job.name}`} sub={`${m.model}, dibuat oleh ${m.by}, ${tgl(m.at)} ${jam(m.at)}`} right={ok ? <><Btn onClick={async () => { if (!note.trim()) return setNeed(true); if (await giveBack(m.id, note.trim())) { toast('Dikembalikan'); go('/master') } }}>Kembalikan</Btn><Btn kind="main" onClick={() => (old ? setAsk(true) : yes())}>Setujui jadi master</Btn></> : <Status k={k}>{l}{m.approvedBy ? ` oleh ${m.approvedBy}` : ''}</Status>}>
       <div className="gw"><div className="gap"><Camera className="round" src={p.video} skeleton={!p.url} area={m.segs[i].area} label="Rekaman master"><span className="tag" style={{ left: 16, top: 16 }}>Langkah {i + 1}, {job.steps[i].name}</span></Camera>
         <SegBar segs={m.segs} dur={m.dur} t={p.t} cur={i} onPick={(n) => p.seek(m.segs[n].s)} />
         <input type="range" min="0" max={m.dur} step="0.1" value={p.t} onChange={(e) => p.seek(e.target.value)} aria-label="Posisi video" aria-valuetext={`${dtk(p.t)} detik`} />
@@ -185,16 +186,16 @@ export function CameraPos({ jobId }) {
 function CameraForm({ s, id }) {
   const job = jobOf(id), c = s.cameras.find((x) => x.jobId === id), ok = can(me(s), 'atur')
   const [url, setUrl] = useState(c?.url || ''), [area, setArea] = useState(job.area)
-  const save = (p) => { setCamera(id, { url: url.trim(), ...p }); set((x) => ({ jobs: x.jobs.map((j) => (j.id === id ? { ...j, area: area.trim() || j.area } : j)) })) }
+  const save = async (p, msg) => { if (await setCamera(id, { url: url.trim(), area, ...p })) toast(msg) }
   const [k, t, d] = !c?.ref ? ['cek', 'Posisi kamera belum disimpan', 'Isi alamat kamera, arahkan ke area kerja, lalu simpan foto acuan.'] : !c.on ? ['ng', 'Kamera mati', `Tidak ada gambar sejak ${jam(c.since)}. Pemantauan dijeda.`] : ['ok', 'Kamera menyala', 'Kalau kamera bergeser, pemantauan dijeda dan GL mendapat notifikasi.']
   return (
     <Page icon="pin" title="Posisi kamera" sub="Pastikan gambar live sama dengan foto acuan" right={<Select label="Kamera untuk job" value={id} onChange={(v) => go('/posisi/' + v)} options={jobOpts(s)} />}>
       <div className="g2"><div className="stack"><h2>Foto acuan</h2>{c?.ref ? <Camera className="round" skeleton={false} label="Foto acuan" /> : <div className="off round"><b>Belum ada foto acuan</b></div>}<p className="muted">{c?.ref ? `Disimpan ${tgl(c.ref.at)} oleh ${c.ref.by}` : 'Foto disimpan bersama posisi kamera.'}</p></div>
         <div className="stack"><h2>Gambar live</h2>{c?.on !== false ? <Camera className="round" skeleton={false} label="Gambar live" /> : <div className="off round"><b>Kamera mati</b><span className="muted">Periksa kabel jaringan dan daya kamera.</span></div>}</div></div>
       <Card className={{ ok: 'good', cek: 'warn', ng: 'bad' }[k]}><div className="pad row between" style={{ flexDirection: 'row' }}><div><Status k={k}>{t}</Status><p className="muted">{d}</p></div>
-        {ok ? <div className="row">{c?.ref && <Btn onClick={() => { setCamera(id, { on: !c.on, since: Date.now() }); toast(c.on ? 'Kamera dimatikan' : 'Kamera dinyalakan') }}>{c.on ? 'Matikan kamera' : 'Nyalakan kamera'}</Btn>}<Btn kind="main" disabled={!url.trim()} onClick={() => { save({ ref: { at: Date.now(), by: me(s).name } }); toast('Posisi kamera disimpan') }}>{c?.ref ? 'Ganti foto acuan' : 'Simpan posisi'}</Btn></div> : <span className="muted">Hanya Admin yang bisa mengatur kamera.</span>}</div></Card>
+        {ok ? <div className="row">{c?.ref && <Btn onClick={async () => { if (await setCamera(id, { on: !c.on })) toast(c.on ? 'Kamera dimatikan' : 'Kamera dinyalakan') }}>{c.on ? 'Matikan kamera' : 'Nyalakan kamera'}</Btn>}<Btn kind="main" disabled={!url.trim()} onClick={() => save({ ref: true }, 'Posisi kamera disimpan')}>{c?.ref ? 'Ganti foto acuan' : 'Simpan posisi'}</Btn></div> : <span className="muted">Hanya Admin yang bisa mengatur kamera.</span>}</div></Card>
       <div className="fields"><Input label="Alamat kamera" value={url} onChange={setUrl} disabled={!ok} placeholder="Contoh: rtsp://alamat-kamera/stream" /><Input label="Area" value={area} onChange={setArea} disabled={!ok} placeholder="Contoh: Trim 2" /></div>
-      {ok && c?.ref && <div><Btn onClick={() => { save({}); toast('Data kamera disimpan') }}>Simpan data kamera</Btn></div>}
+      {ok && c?.ref && <div><Btn disabled={!url.trim()} onClick={() => save({}, 'Data kamera disimpan')}>Simpan data kamera</Btn></div>}
     </Page>
   )
 }
@@ -204,20 +205,19 @@ export function Operators() {
   const [q, setQ] = useState(''), [shift, setShift] = useState(''), [ed, setEd] = useState(null), [qr, setQr] = useState(false)
   const ok = can(me(s), 'atur')
   const list = s.operators.filter((o) => (o.name + o.nik).toLowerCase().includes(q.toLowerCase()) && (!shift || o.shift === shift))
-  const today = new Date().toDateString(), n = (o) => s.cycles.filter((c) => c.operatorId === o.id && new Date(c.end).toDateString() === today).length
-  // satu job hanya punya satu operator yang sedang bekerja
-  const scan = (o) => set((x) => ({ operators: x.operators.map((p) => (p.id === o.id ? { ...p, on: !o.on } : !o.on && p.jobId === o.jobId ? { ...p, on: false } : p)) }))
+  const today = useCycles({ from: new Date().setHours(0, 0, 0, 0) }), n = (o) => today.filter((c) => c.operatorId === o.id).length
+  const mayScan = can(me(s), 'pindai')
   return (
-    <Page icon="user" title="Operator" sub="Operator memindai kode QR saat mulai bekerja" right={<><Btn onClick={() => setQr(true)}>Cetak kode QR</Btn>{ok && <Btn kind="main" onClick={() => setEd({ name: '', nik: '', shift: 'Pagi', jobId: 'panoramic' })}>Tambah operator</Btn>}</>}>
+    <Page icon="user" title="Operator" sub="Operator memindai kode QR saat mulai bekerja" right={<>{mayScan && <Btn icon="qr" onClick={() => go('/pindai')}>Scan QR</Btn>}<Btn onClick={() => setQr(true)}>Cetak kode QR</Btn>{ok && <Btn kind="main" onClick={() => setEd({ name: '', nik: '', shift: 'Pagi', jobId: 'panoramic' })}>Tambah operator</Btn>}</>}>
       <div className="fields"><Input label="Cari operator" value={q} onChange={setQ} placeholder="Ketik nama atau nomor induk" /><Select label="Shift" value={shift} onChange={setShift} options={[['', 'Semua shift'], 'Pagi', 'Malam']} /></div>
-      <Table empty="Operator tidak ditemukan." cols={[{ t: 'Nama' }, { t: 'Nomor induk' }, { t: 'Shift' }, { t: 'Job hari ini' }, { t: 'Siklus', num: 1 }, { t: 'Sedang bekerja' }, {}]} rows={list.map((o) => ({ key: o.id, cells: [o.name, o.nik, o.shift, jobOf(o.jobId).name, n(o), <Status k={o.on ? 'run' : 'off'}>{o.on ? 'Bekerja' : 'Belum mulai'}</Status>, <span className="row"><button className="link" onClick={() => { scan(o); toast(o.on ? `${o.name} selesai bekerja` : `${o.name} mulai, berlaku di siklus berikutnya`) }}>{o.on ? 'Selesai kerja' : 'Pindai QR'}</button>{ok && <button className="link" onClick={() => setEd(o)}>Ubah</button>}</span>] }))} />
+      <Table empty="Operator tidak ditemukan." cols={[{ t: 'Nama' }, { t: 'Nomor induk' }, { t: 'Shift' }, { t: 'Job hari ini' }, { t: 'Siklus', num: 1 }, { t: 'Sedang bekerja' }, {}]} rows={list.map((o) => ({ key: o.id, cells: [o.name, o.nik, o.shift, jobOf(o.jobId).name, n(o), <Status k={o.on ? 'run' : 'off'}>{o.on ? 'Bekerja' : 'Belum mulai'}</Status>, <span className="row">{mayScan && <button className="link" onClick={async () => { const r = await scan({ operatorId: o.id }); if (r) toast(r.on ? `${o.name} mulai, berlaku di siklus berikutnya` : `${o.name} selesai bekerja`) }}>{o.on ? 'Selesai kerja' : 'Mulai kerja'}</button>}{ok && <button className="link" onClick={() => setEd(o)}>Ubah</button>}</span>] }))} />
       {ed && <OpForm s={s} o={ed} onClose={() => setEd(null)} />}{qr && <QrSheet list={list} onClose={() => setQr(false)} />}
     </Page>
   )
 }
 function OpForm({ s, o, onClose }) {
   const [f, setF] = useState(o), up = (k) => (v) => setF({ ...f, [k]: v }), dup = s.operators.some((x) => x.nik === f.nik.trim() && x.id !== o.id)
-  return <Modal title={o.id ? 'Ubah operator' : 'Tambah operator'} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); if (dup) return; const v = { ...f, name: f.name.trim(), nik: f.nik.trim() }; set((x) => ({ operators: o.id ? x.operators.map((p) => (p.id === o.id ? { ...v, on: p.on && p.jobId === v.jobId } : p)) : [...x.operators, { ...v, id: 'o' + uid(), on: false }] })); toast('Operator disimpan'); onClose() }}><Input label="Nama" value={f.name} onChange={up('name')} required /><Input label="Nomor induk" value={f.nik} onChange={up('nik')} required />{dup && <p className="err" role="alert">Nomor induk ini sudah dipakai.</p>}<Select label="Shift" value={f.shift} onChange={up('shift')} options={['Pagi', 'Malam']} /><Select label="Job" value={f.jobId} onChange={up('jobId')} options={jobOpts(s)} /><button className="btn b-main">Simpan</button></form></Modal>
+  return <Modal title={o.id ? 'Ubah operator' : 'Tambah operator'} onClose={onClose}><form onSubmit={async (e) => { e.preventDefault(); if (!dup && await saveOperator(f)) { toast('Operator disimpan'); onClose() } }}><Input label="Nama" value={f.name} onChange={up('name')} required /><Input label="Nomor induk" value={f.nik} onChange={up('nik')} required />{dup && <p className="err" role="alert">Nomor induk ini sudah dipakai.</p>}<Select label="Shift" value={f.shift} onChange={up('shift')} options={['Pagi', 'Malam']} /><Select label="Job" value={f.jobId} onChange={up('jobId')} options={jobOpts(s)} /><button className="btn b-main">Simpan</button></form></Modal>
 }
 function QrSheet({ list, onClose }) {
   const [u, setU] = useState({})
@@ -228,17 +228,17 @@ function QrSheet({ list, onClose }) {
 export function ModelAI() {
   const s = useStore()
   const [r, setR] = useState(s.rules), ok = can(me(s), 'atur'), num = (k) => (v) => setR({ ...r, [k]: v === '' ? '' : +v })
-  const [ask, setAsk] = useState(false)
+  const [ask, setAsk] = useState(false), cmp = useCompare(), { demo } = useSession()
   const bad = !(r.minSec > 0) || !(r.margin >= 0) || !(r.remindMin > 0) || !(r.escalateMin > r.remindMin)
   return (
-    <Page icon="cpu" title="Model AI" sub="Aturan penilaian dan hasil perbandingan AI dengan GL" right={ok && <Btn kind="main" disabled={bad} onClick={() => { set(() => ({ rules: r })); toast('Aturan disimpan') }}>Simpan aturan</Btn>}>
+    <Page icon="cpu" title="Model AI" sub="Aturan penilaian dan hasil perbandingan AI dengan GL" right={ok && <Btn kind="main" disabled={bad} onClick={async () => { if (await saveRules(r)) toast('Aturan disimpan') }}>Simpan aturan</Btn>}>
       <Card title="Aturan penilaian"><div className="pad" style={{ paddingTop: 0 }}><div className="fields"><Input label="Waktu minimal di area (dtk)" type="number" min="0.1" step="0.1" value={r.minSec} onChange={num('minSec')} disabled={!ok} hint="Untuk rekaman master baru" /><Input label="Kelonggaran area (persen)" type="number" min="0" max="50" value={r.margin} onChange={num('margin')} disabled={!ok} /><Select label="Kalau tangan tidak terlihat" value={r.hidden} onChange={(hidden) => setR({ ...r, hidden })} disabled={!ok} options={[['cek', 'Perlu dicek'], ['ng', 'NG']]} /><Input label="Kalau lewat target waktu" value="Catat saja, tetap OK" onChange={() => {}} disabled /></div>
         <div className="fields"><Input label="Ingatkan GL setelah (menit)" type="number" min="1" value={r.remindMin} onChange={num('remindMin')} disabled={!ok} /><Input label="Naik ke SH setelah (menit)" type="number" min="2" value={r.escalateMin} onChange={num('escalateMin')} disabled={!ok} /></div>{bad && <p className="err" role="alert">Isi angka yang benar. Waktu naik ke SH harus lebih lama dari waktu pengingat GL.</p>}</div></Card>
       <h2>Kecocokan AI dengan keputusan GL</h2>
-      <Table cols={[{ t: 'Job' }, { t: 'Model' }, { t: 'Siklus', num: 1 }, { t: 'NG diputuskan GL', num: 1 }, { t: 'GL setuju NG', num: 1 }, { t: 'AI ragu', num: 1 }, { t: 'Status' }, {}]} rows={compare(s).map((x) => { const k = x.jobId + '|' + x.model, m = activeMaster(s.masters, x.jobId, x.model), used = s.trial[k] === 'dipakai'; return { key: k, cells: [jobOf(x.jobId).name, x.model, x.n, x.ng, x.same, x.cek, <Status k={!m ? 'off' : used ? 'ok' : 'run'}>{!m ? 'Menunggu master' : used ? 'Dipakai' : 'Uji coba'}</Status>, m ? ok && <button className="link" onClick={() => set((z) => ({ trial: { ...z.trial, [k]: used ? 'uji' : 'dipakai' } }))}>{used ? 'Kembali ke uji coba' : 'Ubah jadi Dipakai'}</button> : <button className="link" onClick={() => go('/master')}>Buka master</button>] } })} />
+      <Table cols={[{ t: 'Job' }, { t: 'Model' }, { t: 'Siklus', num: 1 }, { t: 'NG diputuskan GL', num: 1 }, { t: 'GL setuju NG', num: 1 }, { t: 'AI ragu', num: 1 }, { t: 'Status' }, {}]} rows={cmp.map((x) => { const k = x.jobId + '|' + x.model, m = activeMaster(s.masters, x.jobId, x.model), used = s.trial[k] === 'dipakai'; return { key: k, cells: [jobOf(x.jobId).name, x.model, x.n, x.ng, x.same, x.cek, <Status k={!m ? 'off' : used ? 'ok' : 'run'}>{!m ? 'Menunggu master' : used ? 'Dipakai' : 'Uji coba'}</Status>, m ? ok && <button className="link" onClick={() => setTrial(x.jobId, x.model, !used)}>{used ? 'Kembali ke uji coba' : 'Ubah jadi Dipakai'}</button> : <button className="link" onClick={() => go('/master')}>Buka master</button>] } })} />
       <p className="muted">Keputusan GL disimpan sebagai data latih tambahan dan tidak mengubah master. Hasil dikirim ke SW Observation setelah uji coba lulus. Pengirimannya belum tersambung.</p>
-      {ok && <div><Btn onClick={() => setAsk(true)}>Kembalikan data contoh</Btn></div>}
-      {ask && <Modal title="Kembalikan data contoh?" onClose={() => setAsk(false)}><p>Semua keputusan, master, dan perubahan di browser ini dihapus dan diganti data contoh awal.</p><div className="row" style={{ marginTop: 18, justifyContent: 'flex-end' }}><Btn onClick={() => setAsk(false)}>Batal</Btn><Btn kind="ng" onClick={() => { resetData(); setAsk(false); toast('Data contoh dikembalikan') }}>Hapus dan kembalikan</Btn></div></Modal>}
+      {ok && demo && <div><Btn onClick={() => setAsk(true)}>Kembalikan data contoh</Btn></div>}
+      {ask && <Modal title="Kembalikan data contoh?" onClose={() => setAsk(false)}><p>Semua keputusan, master, dan perubahan dihapus dan diganti data contoh awal.</p><div className="row" style={{ marginTop: 18, justifyContent: 'flex-end' }}><Btn onClick={() => setAsk(false)}>Batal</Btn><Btn kind="ng" onClick={async () => { setAsk(false); if (await resetData()) toast('Data contoh dikembalikan') }}>Hapus dan kembalikan</Btn></div></Modal>}
     </Page>
   )
 }
@@ -247,8 +247,8 @@ export function Users() {
   const s = useStore()
   const [ed, setEd] = useState(null), ok = can(me(s), 'atur')
   return (
-    <Page icon="users" title="Pengguna dan hak akses" sub={`${s.users.length} pengguna aktif`} right={ok && <Btn kind="main" onClick={() => setEd({ name: '', role: 'GL', area: 'Trim 2' })}>Tambah pengguna</Btn>}>
-      <Table cols={[{ t: 'Nama' }, { t: 'Peran' }, { t: 'Area' }, { t: 'Terakhir masuk' }, {}]} rows={s.users.map((u) => ({ key: u.id, cells: [u.name, u.role, u.area, u.last ? `${tgl(u.last)} ${jam(u.last)}` : 'Belum pernah', ok && <button className="link" onClick={() => setEd(u)}>Ubah</button>] }))} />
+    <Page icon="users" title="Pengguna dan hak akses" sub={`${s.users.filter((u) => !u.off).length} pengguna aktif`} right={ok && <Btn kind="main" onClick={() => setEd({ name: '', role: 'GL', area: 'Trim 2' })}>Tambah pengguna</Btn>}>
+      <Table cols={[{ t: 'Nama' }, { t: 'Peran' }, { t: 'Area' }, { t: 'Terakhir masuk' }, {}]} rows={s.users.map((u) => ({ key: u.id, cells: [u.off ? `${u.name} (nonaktif)` : u.name, u.role, u.area, u.last ? `${tgl(u.last)} ${jam(u.last)}` : 'Belum pernah', ok && <button className="link" onClick={() => setEd(u)}>Ubah</button>] }))} />
       <h2>Hak akses per peran</h2>
       <Table cols={[{ t: 'Hak' }, ...ROLES.map((t) => ({ t }))]} rows={Object.entries(RIGHTS).map(([k, x]) => ({ key: k, cells: [x.label, ...ROLES.map((r) => { const y = x.roles.includes(r); return <Status key={r} k={y ? 'ok' : 'off'}>{y ? 'Boleh' : 'Tidak'}</Status> })] }))} />
       {ed && <UserForm s={s} u={ed} onClose={() => setEd(null)} />}
@@ -256,7 +256,16 @@ export function Users() {
   )
 }
 function UserForm({ s, u, onClose }) {
-  const [f, setF] = useState(u), up = (k) => (v) => setF({ ...f, [k]: v })
-  const last = u.role === 'Admin' && f.role !== 'Admin' && s.users.filter((x) => x.role === 'Admin').length === 1
-  return <Modal title={u.id ? 'Ubah pengguna' : 'Tambah pengguna'} onClose={onClose}><form onSubmit={(e) => { e.preventDefault(); if (last) return; const v = { ...f, name: f.name.trim() }; set((x) => ({ users: u.id ? x.users.map((p) => (p.id === u.id ? v : p)) : [...x.users, { ...v, id: 'u' + uid() }] })); toast('Pengguna disimpan'); onClose() }}><Input label="Nama" value={f.name} onChange={up('name')} required /><Select label="Peran" value={f.role} onChange={up('role')} options={ROLES} />{last && <p className="err" role="alert">Harus ada minimal satu Admin.</p>}<Input label="Area" value={f.area} onChange={up('area')} required /><button className="btn b-main">Simpan</button></form></Modal>
+  const [f, setF] = useState({ username: '', password: '', off: false, ...u }), up = (k) => (v) => setF({ ...f, [k]: v })
+  const last = u.role === 'Admin' && !u.off && (f.role !== 'Admin' || f.off) && s.users.filter((x) => x.role === 'Admin' && !x.off).length === 1
+  const save = async (e) => {
+    e.preventDefault()
+    const { id, name, role, area, off, username, password } = f
+    if (last || !(await saveUser({ id, name, role, area, off, ...(!LOCAL && { username, ...(password && { password }) }) }))) return
+    toast('Pengguna disimpan'); onClose()
+  }
+  return <Modal title={u.id ? 'Ubah pengguna' : 'Tambah pengguna'} onClose={onClose}><form onSubmit={save}><Input label="Nama" value={f.name} onChange={up('name')} required />
+    {!LOCAL && <><Input label="Nama masuk" value={f.username} onChange={up('username')} required minLength={3} autoComplete="off" autoCapitalize="none" hint="Huruf kecil, angka, titik, atau garis" /><Input label={u.id ? 'Kata sandi baru (kosongkan kalau tidak diganti)' : 'Kata sandi awal'} type="password" value={f.password} onChange={up('password')} required={!u.id} minLength={8} autoComplete="new-password" hint="Minimal 8 huruf. Pengguna wajib menggantinya saat masuk." /></>}
+    <Select label="Peran" value={f.role} onChange={up('role')} options={ROLES} /><Input label="Area" value={f.area} onChange={up('area')} required />
+    {u.id && <Select label="Status" value={f.off ? 'off' : 'on'} onChange={(v) => up('off')(v === 'off')} options={[['on', 'Aktif'], ['off', 'Nonaktif, tidak bisa masuk']]} />}{last && <p className="err" role="alert">Harus ada minimal satu Admin yang aktif.</p>}<button className="btn b-main">Simpan</button></form></Modal>
 }
