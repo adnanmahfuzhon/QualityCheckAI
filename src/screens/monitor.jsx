@@ -17,15 +17,18 @@ export function Live({ jobId }) {
   const r = readiness(s, id, model)
   const L = live[id]
   const user = me(s)
+  const at = L?.i ?? 0, list = useRef()
+  // daftar panjang digulir di dalam kotaknya sendiri, langkah sekarang selalu terlihat
+  useEffect(() => { const u = list.current, li = u?.children[Math.min(at, L.names.length - 1)]; if (li) u.scrollTop = li.offsetTop - u.offsetTop - u.clientHeight / 2 + li.offsetHeight }, [at, id])
   const pick = (
     <div className="head">
       <div className="row grow" style={{ alignItems: 'end' }}>
-        <div style={{ width: 300, maxWidth: '100%' }}><Select label="Pilih job" value={id} onChange={(v) => go('/live/' + v)} options={jobOpts(s)} /></div>
-        <div style={{ width: 200, maxWidth: '100%' }}><Select label="Model kendaraan" value={model} disabled={!can(user, 'anotasi')} onChange={async (v) => { if (await selectModel(id, v)) toast('Dipakai mulai siklus berikutnya') }} options={s.models} /></div>
+        <div className="pj"><Select label="Pilih job" value={id} onChange={(v) => go('/live/' + v)} options={jobOpts(s)} /></div>
+        <div className="pm"><Select label="Model kendaraan" value={model} disabled={!can(user, 'anotasi')} onChange={async (v) => { if (await selectModel(id, v)) toast('Dipakai mulai siklus berikutnya') }} options={s.models} /></div>
       </div>
       {L && <div className="row" style={{ gap: 20 }}>
         <span className="row" style={{ gap: 8 }}><Icon n="user" />{opOf(L.operatorId)?.name || 'Operator belum memindai QR'}</span>
-        <span className="row" style={{ gap: 8 }}><Icon n="jam" />{L.model}, siklus ke-{L.no}, mulai {jamDtk(L.start)}</span>
+        <span className="row" style={{ gap: 8 }}><Icon n="jam" /><span>{L.model}, siklus ke-{L.no}<span className="mulai">, mulai {jamDtk(L.start)}</span></span></span>
         <span className="live">LIVE</span></div>}
     </div>
   )
@@ -44,46 +47,45 @@ export function Live({ jobId }) {
   const seg = L.segs[L.i]
   const mark = running ? { left: 'ok', right: 'ok' } : handMarks(L.steps.at(-1))
   return (
-    <>{pick}
-      <div className="gl stretch">
-        <Card>
-          <div ref={box} style={{ background: '#000' }}>
-            <Camera person area={seg.area} next={!L.done && nextI != null ? L.segs[nextI].area : null} {...mark} label={`Kamera live ${job.name}`}>
-              <span className="tag small-hide" style={{ left: '55.4%', top: '10%' }}>Operator</span>
-              <button className="ib" style={{ position: 'absolute', right: 16, top: 16 }} aria-label="Layar penuh" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : box.current.requestFullscreen?.())}><Icon n="besar" /></button>
-              <div className="tags"><span className="tag big"><Icon n="timer" s={26} />{dtk(total)} dtk</span>
-                <span className="tag">{L.done ? 'Siklus selesai' : L.pause ? 'Jeda' : `${L.names[cur]}${L.conf == null ? '' : `, yakin ${L.conf}%`}`}</span></div>
-            </Camera>
-          </div>
-          <div className="now">
-            <div><p className="small muted">{L.done ? 'Siklus selesai' : `Sekarang, langkah ${cur + 1} dari ${L.segs.length}`}</p>{L.done ? <Status k={cycleResult(L.steps)}>{RES[cycleResult(L.steps)]}</Status> : <h2>{L.names[cur]}</h2>}</div>
-            <div className="stack"><div className="kv"><b>{dtk(running ? t : L.steps.at(-1)?.dur || 0)} dtk</b><span className="muted">target {dtk(seg.target)} dtk</span></div><Bar label="Waktu langkah" v={(running ? t : L.steps.at(-1)?.dur || 0) / seg.target} /></div>
-            <div><p className="small muted">Berikutnya</p><h2>{!L.done && nextI != null ? L.names[nextI] : 'Siklus baru'}</h2></div>
-          </div>
-        </Card>
-        <Card title="Urutan kerja" icon="list" right={<span className="small muted">{L.steps.length} dari {L.segs.length} selesai</span>}>
-          <ol className="steps">{L.names.map((n, i) => {
-            const d = L.steps[i], f = d && finalRes(d), on = running && i === cur
-            return <li key={i} className={on ? 'on' : d || i === nextI ? '' : 'wait'}><span className={`no ${f || ''}`}>{d ? <Icon n={f} s={18} w={3} /> : i + 1}</span>
-              <div>{on || i === nextI ? <b>{n}</b> : n}<div className="small muted">{d ? `${RES[f]}, ${dtk(d.dur)} dtk${d.dur > d.target ? ', lewat target' : ''}` : on ? `Sedang berjalan, ${dtk(t)} dtk` : i === nextI ? 'Berikutnya' : 'Menunggu'}</div></div>
-              <span className="small muted">target {dtk(L.segs[i].target)}</span></li>
-          })}</ol>
-        </Card>
+    <div className="one">{pick}
+      <div className="lv">
+        <div className="lv-main">
+          <Card className="vid">
+            <div ref={box} className="fit">
+              <Camera person area={seg.area} next={!L.done && nextI != null ? L.segs[nextI].area : null} {...mark} label={`Kamera live ${job.name}`}>
+                <span className="tag small-hide" style={{ left: '55.4%', top: '10%' }}>Operator</span>
+                <button className="ib" style={{ position: 'absolute', right: 16, top: 16 }} aria-label="Layar penuh" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : box.current.requestFullscreen?.())}><Icon n="besar" /></button>
+                <div className="tags"><span className="tag big"><Icon n="timer" s={26} />{dtk(total)} dtk</span>
+                  <span className="tag">{L.done ? 'Siklus selesai' : L.pause ? 'Jeda' : `${L.names[cur]}${L.conf == null ? '' : `, yakin ${L.conf}%`}`}</span></div>
+              </Camera>
+            </div>
+            <div className="now">
+              <div><p className="small muted">{L.done ? 'Siklus selesai' : `Sekarang, langkah ${cur + 1} dari ${L.segs.length}`}</p>{L.done ? <Status k={cycleResult(L.steps)}>{RES[cycleResult(L.steps)]}</Status> : <h2>{L.names[cur]}</h2>}</div>
+              <div className="stack"><div className="kv"><b>{dtk(running ? t : L.steps.at(-1)?.dur || 0)} dtk</b><span className="muted">target {dtk(seg.target)} dtk</span></div><Bar label="Waktu langkah" v={(running ? t : L.steps.at(-1)?.dur || 0) / seg.target} /></div>
+              <div><p className="small muted">Berikutnya</p><h2>{!L.done && nextI != null ? L.names[nextI] : 'Siklus baru'}</h2></div>
+            </div>
+          </Card>
+          <section className="card logs"><ul className="log" tabIndex="0" aria-label="Log aktivitas siklus ini">{L.log.map((g, i) => <li key={i}><span className="small muted">{jamDtk(g.at)}</span><span>{g.text}</span><span className={`pill p-${g.tag}`}>{g.tag === 'run' ? 'Mulai' : RES[g.tag]}</span></li>)}</ul></section>
+        </div>
+        <div className="lv-side">
+          <Card title="Urutan kerja" icon="list" className="seq" right={<span className="small muted">{L.steps.length} dari {L.segs.length} selesai</span>}>
+            <ol className="steps" ref={list} tabIndex="0" aria-label="Urutan kerja">{L.names.map((n, i) => {
+              const d = L.steps[i], f = d && finalRes(d), on = running && i === cur
+              return <li key={i} className={on ? 'on' : d || i === nextI ? '' : 'wait'} aria-current={on ? 'step' : undefined}><span className={`no ${f || ''}`}>{d ? <Icon n={f} s={16} w={3} /> : i + 1}</span>
+                <div>{on || i === nextI ? <b>{n}</b> : n}<div className="small muted sub">{d ? `${RES[f]}${d.dur > d.target ? ', lewat target' : ''}` : on ? 'Sedang berjalan' : i === nextI ? 'Berikutnya' : 'Menunggu'}</div></div>
+                <span className="small muted num">{d ? `${dtk(d.dur)} / ` : on ? `${dtk(t)} / ` : ''}{dtk(L.segs[i].target)} dtk</span></li>
+            })}</ol>
+          </Card>
+          <Card><div className="pad cyc">
+            <div className="kv"><span><span className="big">{dtk(total)}</span> dari target {dtk(target)} dtk</span></div><Bar label="Waktu siklus" v={total / target} />
+            <div className="kv small"><span className="muted">Kerja <b>{dtk(work)}</b></span><span className="muted">Jeda <b>{dtk(Math.max(0, total - work))}</b></span><span className="muted">{total > target ? 'Lewat' : 'Sisa'} <b>{dtk(Math.abs(target - total))} dtk</b></span></div></div></Card>
+          {al ? <Card className={finalRes(al.x) === 'ng' ? 'bad' : 'warn'} role="alert"><div className="pad cyc">
+            <h3 className="row"><span className={`status s-${finalRes(al.x)}`}><Icon n="awas" s={22} /></span>{al.x.name} {finalRes(al.x) === 'ng' ? 'NG' : 'perlu dicek'}</h3><p className="small">{al.x.reason}{!al.x.decision && finalRes(al.x) === 'ng' ? ' GL dipanggil, line tidak berhenti otomatis.' : ''}</p>
+            <Btn kind="main" onClick={() => go(al.x.decision ? `/siklus/${L.id}` : `/keputusan/${L.id}/${al.i}`)}>{al.x.decision ? 'Isi penyebab dan tindakan' : can(user, 'putuskan') ? 'Lihat klip dan putuskan' : 'Lihat klip'}</Btn></div></Card>
+            : <Card><div className="pad cyc"><Status k="ok">Tidak ada masalah di siklus ini</Status></div></Card>}
+        </div>
       </div>
-      <div className="g3">
-        <Card title="Siklus berjalan" icon="timer"><div className="pad" style={{ paddingTop: 2 }}>
-          <div className="row"><span className="big">{dtk(total)} dtk</span><span className="muted">dari target {dtk(target)} dtk</span></div><Bar label="Waktu siklus" v={total / target} />
-          <div className="kv"><span className="muted">Waktu kerja (PT)</span><b>{dtk(work)} dtk</b></div><div className="kv"><span className="muted">Waktu jeda (IT)</span><b>{dtk(Math.max(0, total - work))} dtk</b></div>
-          <div className="kv"><span className="muted">{total > target ? 'Lewat target' : 'Sisa sampai target'}</span><b>{dtk(Math.abs(target - total))} dtk</b></div></div></Card>
-        <Card title="Log aktivitas" icon="log" right={<span className="small muted">siklus ke-{L.no}</span>}>
-          <ul className="log" tabIndex="0" aria-label="Log aktivitas">{L.log.map((g, i) => <li key={i}><span className="small muted">{jamDtk(g.at)}</span><span>{g.text}</span><span className={`pill p-${g.tag}`}>{g.tag === 'run' ? 'Mulai' : RES[g.tag]}</span></li>)}</ul></Card>
-        {al ? <Card className={finalRes(al.x) === 'ng' ? 'bad' : 'warn'} role="alert"><div className="pad" style={{ height: '100%' }}>
-          <h3 className="row"><span className={`status s-${finalRes(al.x)}`}><Icon n="awas" s={24} /></span>{al.x.name} {finalRes(al.x) === 'ng' ? 'NG' : 'perlu dicek'}</h3><p>{al.x.reason}</p>
-          <p className="small muted grow">{al.x.decision ? 'Sudah diputuskan NG. Isi penyebab dan tindakan untuk menutup.' : finalRes(al.x) === 'ng' ? 'GL dipanggil. Line tidak berhenti otomatis.' : 'Pantauan tetap berjalan sambil menunggu keputusan GL.'}</p>
-          <Btn kind="main" onClick={() => go(al.x.decision ? `/siklus/${L.id}` : `/keputusan/${L.id}/${al.i}`)}>{al.x.decision ? 'Isi tindakan' : can(user, 'putuskan') ? 'Lihat klip dan putuskan' : 'Lihat klip'}</Btn></div></Card>
-          : <Card><div className="pad"><Status k="ok">Tidak ada masalah di siklus ini</Status><p className="muted">Peringatan muncul di sini kalau ada langkah yang NG atau perlu dicek.</p></div></Card>}
-      </div>
-    </>
+    </div>
   )
 }
 
