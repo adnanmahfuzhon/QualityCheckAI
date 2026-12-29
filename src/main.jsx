@@ -12,7 +12,13 @@ import { Masters, Record, Annotate, Review, CameraPos, Operators, ModelAI, Users
 import { Scan } from './screens/scan.jsx'
 import { can } from './logic.js'
 
-const NAV = [['live', 'Live', 'live'], ['kamera', 'Semua kamera', 'grid'], ['keputusan', 'Keputusan GL', 'putus'], ['riwayat', 'Riwayat', 'jam'], ['notifikasi', 'Notifikasi', 'bel'], ['master', 'SOP dan master', 'list'], ['posisi', 'Posisi kamera', 'pin'], ['pindai', 'Scan QR', 'qr'], ['operator', 'Operator', 'user'], ['model', 'Model AI', 'cpu'], ['pengguna', 'Pengguna', 'users']]
+const GROUPS = [
+  ['Pemantauan', [['live', 'Live', 'live'], ['kamera', 'Semua kamera', 'grid'], ['pindai', 'Scan QR', 'qr']]],
+  ['Tindak lanjut', [['keputusan', 'Keputusan GL', 'putus'], ['notifikasi', 'Notifikasi', 'bel'], ['riwayat', 'Riwayat', 'jam']]],
+  ['Pengaturan AI', [['master', 'SOP dan master', 'list'], ['posisi', 'Posisi kamera', 'pin'], ['model', 'Model AI', 'cpu']]],
+  ['Data pengguna', [['operator', 'Operator', 'user'], ['pengguna', 'Pengguna', 'users']]],
+]
+const NAV = GROUPS.flatMap((g) => g[1])
 const PARENT = { siklus: 'riwayat', rekam: 'master', anotasi: 'master', review: 'master' }
 const SCREENS = {
   live: (a) => <Live jobId={a} />, kamera: () => <Cameras />, keputusan: (a, b) => <Decisions key={a + b} cid={a} i={b} />, riwayat: () => <History />, siklus: (a) => <CycleDetail key={a} id={a} />, notifikasi: () => <Notifs />,
@@ -75,7 +81,7 @@ function App() {
     <div className="app" onClick={(e) => open && !e.target.closest('.side,.top') && setOpen(false)}>
       <div className="top"><button className="ib" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}><Icon n="menu" /></button>{label}</div>
       <nav className={`side ${open ? 'open' : ''}`} aria-label="Menu utama"><div className="brand"><span><Icon n="scan" s={24} /></span>QualityCheckAI</div>
-        {menu.map(([k, t, i]) => <a key={k} href={`#/${k}`} aria-current={k === act ? 'page' : undefined}><Icon n={i} s={20} />{t}{badge[k] > 0 && <em>{badge[k]}</em>}</a>)}
+        {GROUPS.map(([name, items]) => [name, items.filter((x) => menu.includes(x))]).filter(([, l]) => l.length).map(([name, l]) => <div key={name} className="grp" role="group" aria-label={name}><p aria-hidden="true">{name}</p>{l.map(([k, t, i]) => <a key={k} href={`#/${k}`} aria-current={k === act ? 'page' : undefined}><Icon n={i} s={20} />{t}{badge[k] > 0 && <em>{badge[k]}</em>}</a>)}</div>)}
         <div className="sys"><div><span className="dot" style={{ background: `var(--${off ? 'cek' : 'ok'})` }} /><b>{on} dari {s.cameras.length} kamera</b><br /><span className="muted">{off ? `${off} kamera mati` : 'Semua menyala'}</span></div><div className="muted">{user.name}, {user.role}<br /><button onClick={logout}>Keluar</button>{!LOCAL && <><br /><button onClick={() => setPw(true)}>Ganti kata sandi</button></>}</div></div></nav>
       <main>{!ses.online && <div className="card bad" role="alert"><div className="pad"><b>Sambungan ke server terputus</b><p className="muted">Gambar dan data di layar ini tidak bergerak. Sedang mencoba menyambung lagi.</p></div></div>}{SCREENS[page](r[1], r[2])}</main>
       {note}{pw && <PasswordModal onClose={() => setPw(false)} />}

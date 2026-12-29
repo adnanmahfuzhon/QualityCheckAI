@@ -84,3 +84,8 @@ main:has(.one){height:100dvh;overflow:hidden;padding:12px 16px;gap:12px}
 @media(min-width:901px) and (max-height:820px){.side{padding:10px 10px;gap:1px}.brand{padding-bottom:8px}.side a{min-height:35px}.sys{padding:8px 12px;gap:2px}.sys button{min-height:28px}}
 @media(min-width:1000px) and (max-width:1100px){.pj{width:200px}.pm{width:125px}.one .head{font-size:15px}.one .head .row:nth-child(2){gap:12px!important}}
 @media(max-width:999px){.one .head .row{flex-wrap:nowrap;min-width:0;max-width:100%}.one .head>.row:first-child{flex:1 0 100%}.one .head .row .row{width:auto}.mulai{display:none}.lv-main{display:contents}.logs{order:3}.one .head .row:nth-child(2){flex-wrap:wrap;gap:6px 16px!important;font-size:14px}.pj,.pm{flex:1;min-width:0}.one{gap:12px}}
+/* Kategori menu */
+.side{gap:14px}.grp{display:flex;flex-direction:column;gap:2px;flex:none}.grp p{font-size:13px;font-weight:600;color:var(--redup);padding:0 12px 4px}.side .grp a{min-height:42px;color:var(--teks)}.brand{padding-bottom:6px}
+@media(min-width:901px) and (max-height:820px){.side{gap:8px}.grp{gap:0}.grp p{padding-bottom:1px}.side .grp a{min-height:34px}}
+@media(min-width:901px) and (max-height:690px){.side{gap:5px;padding-block:8px}.brand{padding-bottom:0}.grp p{font-size:12px;line-height:1.3}.side .grp a{min-height:29px;font-size:15px}.sys{padding:6px 12px;gap:0}.sys button{min-height:24px}}
+@media(min-width:901px) and (min-height:615px) and (max-height:690px){.side{gap:10px}}
