@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useStore, jobOf, me, saveBoxes, addLabel, renameLabel, removeLabel, getVideo, getModel, putModel, removeModel } from '../store.js'
-import { can, dtk } from '../logic.js'
+import { useStore, jobOf, me, saveBoxes, addLabel, renameLabel, removeLabel, getVideo, getModel, putModel, removeModel, removeClip, detectorOf } from '../store.js'
+import { can, dtk, isMaster } from '../logic.js'
 import { Page, Card, Icon, Btn, Status, Select, Input, Camera, Table, Modal, tgl } from '../ui.jsx'
 import { usePlayer } from '../player.jsx'
 import { detect, inspect, BUILTIN } from '../yolo/index.js'
@@ -66,11 +66,11 @@ function BoxLayer({ boxes, names, label, sel, setSel, onChange, disabled }) {
 
 export function Boxes({ id }) {
   const s = useStore(), m = s.masters.find((x) => x.id === id)
-  if (!m) return <Page icon="list" title="Rekaman tidak ditemukan" right={<Btn onClick={() => go('/master')}>Kembali</Btn>} />
+  if (!m || m.status === 'hapus') return <Page icon="list" title="Rekaman tidak ditemukan" right={<Btn onClick={() => go('/master/latih')}>Kembali</Btn>} />
   return <BoxesForm s={s} m={m} />
 }
 function BoxesForm({ s, m }) {
-  const p = usePlayer(m.id, m.dur), ok = can(me(s), 'anotasi'), job = jobOf(m.jobId)
+  const p = usePlayer(m.id, m.dur), ok = can(me(s), 'anotasi'), job = jobOf(m.jobId), det = detectorOf(s, m.jobId)
   const [label, setLabel] = useState(s.labels[0].id), [sel, setSel] = useState(null), [busy, setBusy] = useState(''), [edit, setEdit] = useState(false), [err, setErr] = useState('')
   const stop = useRef(false), stage = useRef()
   useEffect(() => () => { stop.current = true }, [])
@@ -83,7 +83,7 @@ function BoxesForm({ s, m }) {
   const run = async (f) => { setErr(''); setSel(null); stop.current = false; try { await f() } catch (e) { setErr(e.message) } setBusy('') }
   const one = () => run(async () => {
     setBusy('YOLO membaca gambar...')
-    const r = await detect(await image(), s.detector, getModel), next = suggest(boxes, r.boxes, s.labels), n = next.filter((b) => b.draft).length
+    const r = await detect(await image(), det, getModel), next = suggest(boxes, r.boxes, s.labels), n = next.filter((b) => b.draft).length
     if (n || drafts) await save(next)
     toast(n ? `YOLO menyarankan ${n} kotak` : 'YOLO tidak menemukan kotak baru di gambar ini')
   })
@@ -97,7 +97,7 @@ function BoxesForm({ s, m }) {
         if (stop.current) break
         setBusy(`YOLO membaca gambar ${++k} dari ${list.length}`)
         await seekTo(v, x)
-        const old = s.marks.find((y) => y.id === `${m.id}@${x}`)?.boxes || [], r = await detect(v, s.detector, getModel), next = suggest(old, r.boxes, s.labels), a = next.filter((b) => b.draft).length
+        const old = s.marks.find((y) => y.id === `${m.id}@${x}`)?.boxes || [], r = await detect(v, det, getModel), next = suggest(old, r.boxes, s.labels), a = next.filter((b) => b.draft).length
         if (a) { n += a; await save(next, x) }
       }
     } finally { URL.revokeObjectURL(v.src) }
@@ -106,7 +106,7 @@ function BoxesForm({ s, m }) {
   const accept = (b) => { const { draft, score, ...x } = b; return x }
   const lock = !ok || !!busy || p.play
   return (
-    <Page icon="list" title={`Kotak objek ${job.name}`} sub={`${m.model}, ${frames.length} gambar berisi kotak`} right={<Btn onClick={() => go(m.status === 'draft' ? `/anotasi/${m.id}` : `/review/${m.id}`)}>Langkah dan area kerja</Btn>}>
+    <Page icon="list" title={`Kotak objek ${job.name}`} sub={`${m.name || 'Master standar'}, ${m.model}, ${frames.length} gambar berisi kotak`} right={<>{isMaster(m) && <Btn onClick={() => go(m.status === 'draft' ? `/anotasi/${m.id}` : `/review/${m.id}`)}>Langkah dan area kerja</Btn>}<Btn onClick={() => go('/master/latih')}>Kembali ke data latih</Btn></>}>
       <div className="gw"><div className="gap">
         <div className="row chips" role="group" aria-label="Label untuk kotak baru">{s.labels.map((l) => <button key={l.id} type="button" className="chip" aria-pressed={sel != null && boxes[sel] ? boxes[sel].label === l.id : cur === l.id} disabled={!ok} onClick={() => { setLabel(l.id); if (sel != null && boxes[sel]) save(boxes.map((b, k) => (k === sel ? { ...accept(b), label: l.id } : b))) }}>{l.name}</button>)}{ok && <button type="button" className="link" onClick={() => setEdit(true)}>Atur label</button>}</div>
         <div ref={stage}><Camera className="round" src={p.video} skeleton={false} label={`Gambar di detik ${dtk(t)}`}><BoxLayer boxes={boxes} names={names} label={cur} sel={sel} setSel={setSel} onChange={save} disabled={lock} /></Camera></div>
@@ -117,7 +117,7 @@ function BoxesForm({ s, m }) {
         {busy && <div className="row" role="status"><b>{busy}</b>{/dari/.test(busy) && <Btn onClick={() => { stop.current = true }}>Hentikan</Btn>}</div>}{err && <p className="err" role="alert">{err}</p>}</div>
         <div className="gap"><Card title="Kotak di gambar ini" icon="grid" right={<span className="small muted">{boxes.length} kotak</span>}>{boxes.length ? <ul className="bl">{boxes.map((b, i) => <li key={i} className={i === sel ? 'on' : ''}><button type="button" className="link" onClick={() => setSel(i)}>{names[b.label]}</button><span className="small muted grow">{b.draft ? `Saran YOLO, yakin ${Math.round(b.score * 100)}%` : 'Diterima'}</span>{ok && <>{b.draft && <button type="button" className="ib" disabled={lock} aria-label={`Terima ${names[b.label]}`} onClick={() => save(boxes.map((x, k) => (k === i ? accept(x) : x)))}><Icon n="ok" /></button>}<button type="button" className="ib" disabled={lock} aria-label={`Hapus ${names[b.label]}`} onClick={() => { setSel(null); save(boxes.filter((_, k) => k !== i)) }}><Icon n="tutup" /></button></>}</li>)}</ul> : <div className="pad" style={{ paddingTop: 0 }}><p className="muted">Pilih label, lalu geser di gambar untuk membuat kotak. Satu gambar bisa berisi banyak kotak.</p></div>}
           {ok && drafts > 0 && <div className="pad"><Btn kind="main" disabled={lock} onClick={() => save(boxes.map(accept))}>Terima {drafts} saran</Btn><Btn disabled={lock} onClick={() => { setSel(null); save(accepted({ boxes })) }}>Buang saran</Btn></div>}</Card>
-          <Card title="Yang dikenal YOLO" icon="cpu"><div className="pad" style={{ paddingTop: 0 }}><p className="muted">{s.detector ? `Memakai ${s.detector.name}, mengenal ${s.detector.names.join(', ')}.` : 'Model bawaan hanya mengenal operator, badan mobil, dan botol. Tangan, kaca, dan alat perlu kamu kotakkan sendiri sampai modelnya dilatih.'}</p><button className="link" onClick={() => go('/model')}>Buka data latih</button></div></Card></div></div>
+          <Card title="Yang dikenal YOLO" icon="cpu"><div className="pad" style={{ paddingTop: 0 }}><p className="muted">{det ? `Memakai ${det.name}, mengenal ${det.names.join(', ')}.` : 'Model bawaan hanya mengenal operator, badan mobil, dan botol. Tangan, kaca, dan alat perlu kamu kotakkan sendiri sampai modelnya dilatih.'}</p><button className="link" onClick={() => go('/master/latih')}>Buka data latih</button></div></Card></div></div>
       {edit && <LabelEditor s={s} onClose={() => setEdit(false)} />}
     </Page>
   )
@@ -128,10 +128,10 @@ function LabelEditor({ s, onClose }) {
     <form onSubmit={async (e) => { e.preventDefault(); if (await addLabel(name)) setName('') }}><Input label="Label baru" value={name} onChange={setName} required maxLength={40} placeholder="Contoh: Kabel" /><button className="btn b-main" disabled={!name.trim()}>Tambah label</button></form></div></Modal>
 }
 
-/* ---------- Menu Model AI ---------- */
+/* ---------- Tab Data latih ---------- */
 const CUKUP = 50
-export function Training() {
-  const s = useStore(), user = me(s), ok = can(user, 'anotasi'), [busy, setBusy] = useState(''), [put, setPut] = useState(false)
+export function TrainData() {
+  const s = useStore(), user = me(s), ok = can(user, 'anotasi'), [busy, setBusy] = useState(''), [del, setDel] = useState(null)
   const imgs = s.marks.map((m) => ({ ...m, boxes: accepted(m) })).filter((m) => m.boxes.length), wait = s.marks.reduce((a, m) => a + m.boxes.filter((b) => b.draft).length, 0)
   const download = async () => {
     if (window.self !== window.top) return toast('Unduhan diblokir di halaman pratinjau.')
@@ -151,22 +151,34 @@ export function Training() {
     } catch (e) { toast(e.message) }
     setBusy('')
   }
+  const clips = s.masters.filter((m) => m.status === 'latih' || isMaster(m) || imgs.some((x) => x.masterId === m.id)).sort((a, b) => b.at - a.at)
   return <>
-    <h2>Data latih dan training YOLO</h2>
-    <div className="g2"><Card title="Langkah melatih" icon="list"><ol className="steps">
-      <li><span className="no">1</span><div><b>Kotakkan objek di video</b><div className="small muted">{imgs.length} gambar siap{wait ? `, ${wait} saran YOLO belum diperiksa` : ''}</div></div><Btn onClick={() => go('/master')}>Buka anotasi</Btn></li>
+    <Table cols={[{ t: 'Rekaman' }, { t: 'Job' }, { t: 'Model' }, { t: 'Lama', num: 1 }, { t: 'Gambar berkotak', num: 1 }, { t: 'Ditambahkan' }, {}]} rows={clips.map((m) => ({ key: m.id, cells: [m.name || 'Master standar', jobOf(m.jobId).name, m.model, `${dtk(m.dur)} dtk`, imgs.filter((x) => x.masterId === m.id).length, <>{tgl(m.at)}<div className="small muted">{m.by}</div></>, <span className="row" style={{ flexWrap: 'nowrap' }}><button className="link" style={{ whiteSpace: 'nowrap' }} onClick={() => go('/kotak/' + m.id)}>Kotak objek</button>{ok && m.status === 'latih' && <button className="link" onClick={() => setDel(m)}>Hapus</button>}</span>] }))} />
+    <div className="g2"><Card title="Dari rekaman ke model baru" icon="list"><ol className="steps">
+      <li><span className="no">1</span><div><b>Kotakkan objek di rekaman</b><div className="small muted">{imgs.length} gambar siap{wait ? `, ${wait} saran YOLO belum diperiksa` : ''}</div></div></li>
       <li><span className="no">2</span><div><b>Unduh data latih</b><div className="small muted">{busy || 'Gambar dan kotaknya dalam satu berkas ZIP'}</div></div><Btn disabled={!ok || !imgs.length || !!busy} onClick={download}>Unduh</Btn></li>
-      <li><span className="no">3</span><div><b>Latih di PC dengan GPU</b><div className="small muted">Pelatihan tidak berjalan di browser</div></div><a className="btn b-second" href="https://github.com/adnanmahfuzhon/QualityCheckAI/tree/main/training" target="_blank" rel="noreferrer">Buka panduan</a></li>
-      <li><span className="no">4</span><div><b>Pasang model hasil latihan</b><div className="small muted">{s.detector ? `${s.detector.name}, ${tgl(s.detector.at)}` : 'Masih memakai model bawaan'}</div></div><Btn disabled={!can(user, 'atur')} onClick={() => setPut(true)}>{s.detector ? 'Ganti' : 'Pasang'}</Btn></li></ol>
-      {!can(user, 'atur') && <div className="pad" style={{ paddingTop: 0 }}><p className="small muted">Memasang model dikerjakan Admin.</p></div>}</Card>
-      <Card title="Jumlah kotak per label" icon="grid"><Table cols={[{ t: 'Label' }, { t: 'Kotak', num: 1 }, { t: 'Gambar', num: 1 }, { t: 'Status' }]} rows={s.labels.map((l) => { const n = imgs.reduce((a, m) => a + m.boxes.filter((b) => b.label === l.id).length, 0), g = imgs.filter((m) => m.boxes.some((b) => b.label === l.id)).length; return { key: l.id, cells: [l.name, n, g, <Status k={n >= CUKUP ? 'ok' : 'off'}>{!n ? 'Belum ada' : n < CUKUP ? 'Masih sedikit' : 'Bisa dicoba'}</Status>] } })} />
-        <div className="pad"><p className="small muted">"Bisa dicoba" berarti minimal {CUKUP} kotak, patokan awal saja. Makin banyak operator, model mobil, dan kondisi cahaya, makin baik hasilnya.</p></div></Card></div>
-    <TryYolo s={s} />
+      <li><span className="no">3</span><div><b>Latih di PC dengan GPU</b><div className="small muted">Pelatihan tidak berjalan di browser</div></div><a className="btn b-second" href={GUIDE} target="_blank" rel="noreferrer">Buka panduan</a></li>
+      <li><span className="no">4</span><div><b>Admin memasang model barunya</b><div className="small muted">Di menu Model AI, tab Model YOLO</div></div></li></ol></Card>
+      <Card title="Jumlah kotak per label" icon="grid"><div className="prev"><Table cols={[{ t: 'Label' }, { t: 'Kotak', num: 1 }, { t: 'Gambar', num: 1 }, { t: 'Status' }]} rows={s.labels.map((l) => { const n = imgs.reduce((a, m) => a + m.boxes.filter((b) => b.label === l.id).length, 0), g = imgs.filter((m) => m.boxes.some((b) => b.label === l.id)).length; return { key: l.id, cells: [l.name, n, g, <Status k={n >= CUKUP ? 'ok' : 'off'}>{!n ? 'Belum ada' : n < CUKUP ? 'Masih sedikit' : 'Bisa dicoba'}</Status>] } })} /></div>
+        <div className="pad"><p className="small muted">"Bisa dicoba" berarti minimal {CUKUP} kotak, patokan awal saja.</p></div></Card></div>
+    {del && <Modal title="Hapus rekaman ini?" onClose={() => setDel(null)}><p>{del.name} dan semua kotaknya dihapus. Tindakan ini tidak bisa dibatalkan.</p><div className="row" style={{ marginTop: 18, justifyContent: 'flex-end' }}><Btn onClick={() => setDel(null)}>Batal</Btn><Btn kind="ng" onClick={async () => { if (await removeClip(del.id)) toast('Rekaman dihapus'); setDel(null) }}>Hapus</Btn></div></Modal>}
+  </>
+}
+const GUIDE = 'https://github.com/adnanmahfuzhon/QualityCheckAI/tree/main/training'
+
+/* ---------- Menu Model AI, tab Model YOLO ---------- */
+export function Detectors() {
+  const s = useStore(), [put, setPut] = useState(false), [cur, setCur] = useState('bawaan'), det = s.detectors.find((d) => d.id === cur) || null
+  const used = (id) => s.cameras.filter((c) => c.aiId === id).map((c) => c.name).join(', ')
+  return <>
+    <Table cols={[{ t: 'Model' }, { t: 'Yang dikenali' }, { t: 'Dipasang' }, { t: 'Dipakai kamera' }, {}]} rows={[{ id: 'bawaan', name: BUILTIN.name, names: ['Operator', 'Badan mobil', 'Botol'] }, ...s.detectors].map((d) => ({ key: d.id, cells: [d.name, d.names.join(', '), d.at ? <>{tgl(d.at)}<div className="small muted">{d.by}</div></> : 'Sejak awal', used(d.id) || '-', d.at && !used(d.id) ? <button className="link" onClick={async () => { if (await removeModel(d.id)) toast('Model dihapus') }}>Hapus</button> : ''] }))} />
+    <div className="row"><Btn kind="main" onClick={() => setPut(true)}>Pasang model baru</Btn><a className="btn b-second" href={GUIDE} target="_blank" rel="noreferrer">Panduan melatih</a><span className="muted">Setelah dipasang, pilih modelnya di tab Mapping.</span></div>
+    <TryYolo s={s} det={det} pick={s.detectors.length > 0 && <Select label="Model yang dicoba" value={cur} onChange={setCur} options={[['bawaan', BUILTIN.name], ...s.detectors.map((d) => [d.id, d.name])]} />} />
     {put && <ModelForm s={s} onClose={() => setPut(false)} />}
   </>
 }
 function ModelForm({ s, onClose }) {
-  const [file, setFile] = useState(null), [names, setNames] = useState((s.detector?.names || s.labels.map((l) => l.name)).join('\n')), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const [file, setFile] = useState(null), [names, setNames] = useState(s.labels.map((l) => l.name).join('\n')), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
   const save = async (e) => {
     e.preventDefault(); setErr(''); setBusy(true)
     const l = names.split('\n').map((x) => x.trim()).filter(Boolean)
@@ -179,9 +191,9 @@ function ModelForm({ s, onClose }) {
   }
   return <Modal title="Pasang model hasil latihan" onClose={onClose}><form onSubmit={save}><label className="field"><span>Berkas model (.onnx)</span><input type="file" accept=".onnx" required onChange={(e) => setFile(e.target.files[0])} /></label>
     <label className="field"><span>Nama kelas, satu per baris</span><textarea rows="7" value={names} onChange={(e) => setNames(e.target.value)} required /><small>Salin dari kelas.txt di data latih. Urutannya harus sama.</small></label>{err && <p className="err" role="alert">{err}</p>}
-    <div className="row"><button className="btn b-main" disabled={busy || !file}>{busy ? 'Memeriksa model...' : 'Pasang'}</button>{s.detector && <Btn disabled={busy} onClick={async () => { if (await removeModel()) { toast('Kembali ke model bawaan'); onClose() } }}>Kembali ke model bawaan</Btn>}</div></form></Modal>
+    <div className="row"><button className="btn b-main" disabled={busy || !file}>{busy ? 'Memeriksa model...' : 'Pasang'}</button></div></form></Modal>
 }
-function TryYolo({ s }) {
+function TryYolo({ det, pick }) {
   const [src, setSrc] = useState(''), [r, setR] = useState(null), [err, setErr] = useState(''), vid = useRef()
   useEffect(() => {
     if (!src) return
@@ -189,19 +201,19 @@ function TryYolo({ s }) {
     setR(null); setErr('')
     ;(async () => {
       try {
-        if (src === 'contoh') { const x = await detect(await loadSample(), s.detector, getModel); if (on) setR(x); return }
+        if (src === 'contoh') { const x = await detect(await loadSample(), det, getModel); if (on) setR(x); return }
         if (!navigator.mediaDevices) throw new Error('Kamera hanya bisa dipakai lewat alamat https atau localhost.')
         stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false }).catch(() => { throw new Error('Kamera tidak bisa dibuka. Izinkan akses kamera di browser, lalu coba lagi.') })
         if (!on) return stream.getTracks().forEach((t) => t.stop())
         vid.current.srcObject = stream
         await vid.current.play()
-        while (on) { const x = await detect(vid.current, s.detector, getModel); if (on) setR(x); await new Promise((f) => setTimeout(f, 30)) }
+        while (on) { const x = await detect(vid.current, det, getModel); if (on) setR(x); await new Promise((f) => setTimeout(f, 30)) }
       } catch (e) { if (on) { setErr(e.message); setSrc('') } }
     })()
     return () => { on = false; stream?.getTracks().forEach((t) => t.stop()) }
-  }, [src, s.detector])
-  return <Card title="Coba YOLO" icon="scan" right={<span className="small muted">{s.detector?.name || BUILTIN.name}</span>}><div className="pad" style={{ paddingTop: 0 }}>
+  }, [src, det])
+  return <Card title="Coba YOLO" icon="scan" right={<span className="small muted">{det?.name || BUILTIN.name}</span>}><div className="pad" style={{ paddingTop: 0 }}>
     <p className="muted">Deteksi di sini sungguhan dan berjalan di browser ini. Gambarnya tidak dikirim ke mana pun. Penilaian OK dan NG di Live belum memakai YOLO.</p>
-    <div className="row"><Btn aria-pressed={src === 'contoh'} onClick={() => setSrc('contoh')}>Gambar contoh</Btn><Btn aria-pressed={src === 'kamera'} onClick={() => setSrc('kamera')}>Kamera perangkat ini</Btn>{src && <Btn onClick={() => setSrc('')}>Tutup</Btn>}{src && <span className="muted" role="status">{r ? `${r.boxes.length} objek, ${r.ms} milidetik` : 'Menyiapkan YOLO...'}</span>}</div>{err && <p className="err" role="alert">{err}</p>}
+    {pick}<div className="row"><Btn aria-pressed={src === 'contoh'} onClick={() => setSrc('contoh')}>Gambar contoh</Btn><Btn aria-pressed={src === 'kamera'} onClick={() => setSrc('kamera')}>Kamera perangkat ini</Btn>{src && <Btn onClick={() => setSrc('')}>Tutup</Btn>}{src && <span className="muted" role="status">{r ? `${r.boxes.length} objek, ${r.ms} milidetik` : 'Menyiapkan YOLO...'}</span>}</div>{err && <p className="err" role="alert">{err}</p>}
     {src && <Camera className="round try" skeleton={false} src={src === 'kamera' && <video ref={vid} muted playsInline />} label="Hasil deteksi YOLO"><div className="bxs" style={{ pointerEvents: 'none' }}>{r?.boxes.map((b, i) => <div key={i} className="bx" style={pct(b)}><span className={tagPos(b)}>{b.label} {Math.round(b.score * 100)}%</span></div>)}</div></Camera>}</div></Card>
 }

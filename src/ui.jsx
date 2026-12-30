@@ -48,6 +48,15 @@ export const Page = ({ icon, title, sub, right, children }) => (
     {children}
   </>
 )
+/** list: [[kunci, nama]]. Tab yang dibuka ada di alamat halaman. */
+export const Tabs = ({ list, cur, base }) => <nav className="tabs" aria-label="Bagian halaman">{list.map(([k, t]) => <a key={k} href={`#/${base}/${k}`} aria-current={k === cur ? 'page' : undefined}>{t}</a>)}</nav>
+/** Nomor halaman dengan lompatan. page mulai dari 0. */
+export function Pager({ page, pages, onPage }) {
+  const near = [...new Set([0, page - 1, page, page + 1, pages - 1])].filter((x) => x >= 0 && x < pages)
+  return <nav className="row pager" aria-label="Halaman"><Btn disabled={!page} onClick={() => onPage(page - 1)}>Sebelumnya</Btn>
+    {near.map((x, i) => <span key={x} className="row" style={{ gap: 6 }}>{i > 0 && x - near[i - 1] > 1 && <span className="muted">...</span>}<button type="button" className="pg" aria-current={x === page ? 'page' : undefined} aria-label={`Halaman ${x + 1}`} onClick={() => onPage(x)}>{x + 1}</button></span>)}
+    <Btn disabled={page >= pages - 1} onClick={() => onPage(page + 1)}>Berikutnya</Btn></nav>
+}
 export const Table = ({ cols, rows, empty = 'Belum ada data.' }) => (
   <div className="tw"><table><thead><tr>{cols.map((c, i) => <th key={i} className={c.num ? 'num' : ''}>{c.t || <span className="sr">Tindakan</span>}</th>)}</tr></thead>
     <tbody>{rows.length ? rows.map((r) => <tr key={r.key}>{r.cells.map((c, i) => <td key={i} className={cols[i].num ? 'num' : ''}>{c}</td>)}</tr>) : <tr><td colSpan={cols.length} className="muted">{empty}</td></tr>}</tbody></table></div>
@@ -82,7 +91,8 @@ export function Camera({ area, next, left = 'ok', right = 'ok', person, skeleton
     </div>
   )
 }
-export const Bar = ({ v, label }) => <div className="bar" role="progressbar" aria-label={label} aria-valuenow={Math.round(Math.min(1, v) * 100)} aria-valuemin="0" aria-valuemax="100"><i style={{ transform: `scaleX(${Math.min(1, v)})` }} /></div>
+/** tone: ok (di bawah batas) atau ng (lewat batas). */
+export const Bar = ({ v, label, tone = '' }) => <div className={`bar ${tone}`} role="progressbar" aria-label={label} aria-valuenow={Math.round(Math.min(1, v) * 100)} aria-valuemin="0" aria-valuemax="100"><i style={{ transform: `scaleX(${Math.min(1, v)})` }} /></div>
 
 const f = (o) => new Intl.DateTimeFormat('id-ID', o)
 export const jam = (t) => f({ hour: '2-digit', minute: '2-digit' }).format(t)

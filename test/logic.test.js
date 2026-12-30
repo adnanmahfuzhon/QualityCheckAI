@@ -51,7 +51,7 @@ test('draf tidak bisa langsung disetujui', () => {
   assert.equal(L.approveMaster(ms, 1, 'GL', 1)[0].status, 'draft')
 })
 test('job siap hanya kalau kamera menyala dan master disetujui', () => {
-  const s = { cameras: [{ jobId: 'a', on: true, ref: 1 }], masters: [{ jobId: 'a', model: 'X', status: 'approved' }] }
+  const s = { jobs: [{ id: 'a', steps: { X: [{}], Y: [{}] } }], cameras: [{ jobId: 'a', on: true, ref: 1 }], masters: [{ jobId: 'a', model: 'X', status: 'approved' }] }
   assert.equal(L.readiness(s, 'a', 'X').ready, true)
   assert.equal(L.readiness(s, 'a', 'Y').ready, false)
   assert.equal(L.readiness({ ...s, cameras: [{ jobId: 'a', on: false, ref: 1 }] }, 'a', 'X').ready, false)
@@ -75,3 +75,10 @@ test('kelonggaran area 5 persen', () => {
   assert.equal(L.inArea({ x: 0.61, y: 0.3 }, a, 5), true)
   assert.equal(L.inArea({ x: 0.63, y: 0.3 }, a, 5), false)
 })
+test('menu sesuai peran', () => {
+  const m = (role) => Object.keys(L.MENUS).filter((k) => L.opens({ role }, k))
+  assert.deepEqual(m('Pemantau'), ['live', 'riwayat'])
+  assert.equal(m('GL').includes('pengguna') || m('GL').includes('model'), false)
+  assert.equal(m('Admin').includes('model'), true)
+})
+test('CT judgement: di bawah takt time OK, di atasnya NG', () => assert.deepEqual([100, 144, 144.1].map((d) => L.ctJudge(d, 144)), ['ok', 'ok', 'ng']))

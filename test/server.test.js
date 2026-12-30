@@ -9,7 +9,7 @@ const dir = mkdtempSync(path.join(tmpdir(), 'qcai-'))
 const PW = 'sandi-uji-123'
 let app, U
 const start = async (o = {}) => {
-  app = await createApp({ dataDir: dir, dist: dir, demo: true, password: PW, aiKey: 'kunci-uji', henkatenKey: 'kunci-henkaten', ...o })
+  app = await createApp({ dataDir: dir, dist: dir, demo: true, password: PW, aiKey: 'kunci-uji', henkatenKey: 'kunci-henkaten', manifestKey: 'kunci-manifest', ...o })
   await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok))
   U = `http://127.0.0.1:${app.server.address().port}`
 }
@@ -43,7 +43,7 @@ test('hak peran dijaga server', async () => {
   const a = { cycleId: 'panoramic-122', i: 3, res: 'ok' }
   for (const c of [lihat, admin]) assert.equal((await act(c, 'decide', a)).code, 403)
   assert.equal((await act(lihat, 'demoSwap', { jobId: 'panoramic' })).code, 403)
-  assert.equal((await act(await login('sinta'), 'saveUser', { name: 'X', role: 'Admin', area: 'Y', username: 'xxx', password: PW })).code, 403)
+  assert.equal((await act(await login('sinta'), 'saveUser', { name: 'X', role: 'Admin', areas: null, username: 'xxx', password: PW })).code, 403)
   assert.equal((await act(admin, 'constructor', {})).code, 404)
 })
 test('alamat kamera dan nama masuk hanya untuk Admin', async () => {
@@ -82,16 +82,34 @@ test('rekam, kirim video, anotasi, setujui: tepat satu master aktif', async () =
   const on = app.core.get().masters.filter((m) => m.jobId === 'panoramic' && m.model === 'Yaris Cross' && m.status === 'approved')
   assert.deepEqual(on.map((m) => m.id), [id])
 })
-test('model YOLO hanya diganti Admin', async () => {
-  const kirim = (cookie, info = { name: 'a.onnx', names: ['Kaca'] }, method = 'PUT') => fetch(U + '/api/model', { method, headers: { cookie, ...(method === 'PUT' && { 'content-type': 'application/octet-stream', 'x-model': encodeURIComponent(JSON.stringify(info)) }) }, ...(method === 'PUT' && { body: Buffer.from('isi model') }) })
+test('model YOLO hanya dipasang Admin, dan tersimpan per model', async () => {
+  const kirim = (cookie) => fetch(U + '/api/model', { method: 'PUT', headers: { cookie, 'content-type': 'application/octet-stream', 'x-model': encodeURIComponent(JSON.stringify({ name: 'a.onnx', names: ['Kaca'] })) }, body: Buffer.from('isi model') })
   const gl = await login('sinta'), ad = await login('mira')
   assert.equal((await kirim(gl)).status, 403)
-  assert.equal((await kirim(ad)).status, 200)
-  assert.deepEqual(app.core.get().detector.names, ['Kaca'])
-  assert.equal(await (await fetch(U + '/api/model', { headers: { cookie: gl } })).text(), 'isi model')
-  assert.equal((await fetch(U + '/api/model')).status, 401)
-  assert.equal((await kirim(ad, null, 'DELETE')).status, 200)
-  assert.equal(app.core.get().detector, null)
+  const { id } = await (await kirim(ad)).json()
+  assert.deepEqual(app.core.get().detectors.at(-1).names, ['Kaca'])
+  assert.equal(await (await fetch(`${U}/api/model/${id}`, { headers: { cookie: gl } })).text(), 'isi model')
+  assert.equal((await fetch(`${U}/api/model/${id}`)).status, 401)
+  assert.equal((await act(ad, 'removeDetector', { id })).code, 200)
+  assert.equal((await fetch(`${U}/api/model/${id}`, { headers: { cookie: gl } })).status, 404)
+})
+test('area dijaga server: job di luar area tidak terkirim', async () => {
+  const ad = await login('mira'), id = (await act(ad, 'saveArea', { name: 'Final', jobIds: [] })).body.value
+  assert.equal((await act(ad, 'saveUser', { id: 'u5', name: 'Lina Permata', role: 'Pemantau', areas: [id], username: 'lina' })).code, 200)
+  const c = await login('lina'), { state, live } = await firstEvent(c)
+  assert.deepEqual([state.jobs.length, state.cycles.length, Object.keys(live).length], [0, 0, 0])
+  assert.equal((await call('GET', 'cycles', null, c)).body.length, 0)
+  assert.equal((await call('GET', 'cycle?id=panoramic-139', null, c)).code, 404)
+  assert.equal((await call('GET', 'compare', null, c)).body.length, 0)
+  assert.equal((await call('GET', 'video/m1', null, c)).code, 404)
+  await act(ad, 'saveUser', { id: 'u5', name: 'Lina Permata', role: 'Pemantau', areas: null, username: 'lina' })
+})
+test('manifest dan mapping butuh kunci', async () => {
+  const kirim = (key) => call('POST', 'manifest', { units: [{ seq: '9', model: 'Avanza' }] }, null, { authorization: 'Bearer ' + key })
+  assert.equal((await kirim('kunci-uji')).code, 401)
+  assert.equal((await kirim('kunci-manifest')).code, 200)
+  assert.equal((await call('GET', 'ai')).code, 401)
+  assert.equal((await call('GET', 'ai', null, null, { authorization: 'Bearer kunci-uji' })).body.cameras[0].model.id, 'bawaan')
 })
 test('data Henkaten butuh kuncinya sendiri dan langsung dipakai', async () => {
   const kirim = (key, assignments) => call('POST', 'henkaten', { assignments }, null, { authorization: 'Bearer ' + key })
@@ -103,16 +121,16 @@ test('data Henkaten butuh kuncinya sendiri dan langsung dipakai', async () => {
 })
 test('pengguna baru wajib ganti kata sandi, nonaktif langsung keluar', async () => {
   const ad = await login('mira')
-  const id = (await act(ad, 'saveUser', { name: 'Baru', role: 'GL', area: 'Trim 1', username: 'baru', password: 'awal-12345' })).body.value
+  const id = (await act(ad, 'saveUser', { name: 'Baru', role: 'GL', areas: null, username: 'baru', password: 'awal-12345' })).body.value
   assert.ok(id)
   const c = await login('baru', 'awal-12345')
   assert.equal((await act(c, 'readNotifs', {})).code, 403)
   assert.equal((await call('POST', 'password', { old: 'awal-12345', next: 'pendek' }, c)).code, 400)
   assert.equal((await call('POST', 'password', { old: 'awal-12345', next: 'baru-123456' }, c)).code, 200)
   assert.equal((await act(c, 'readNotifs', {})).code, 200)
-  await act(ad, 'saveUser', { id, name: 'Baru', role: 'GL', area: 'Trim 1', username: 'baru', off: true })
+  await act(ad, 'saveUser', { id, name: 'Baru', role: 'GL', areas: null, username: 'baru', off: true })
   assert.equal((await call('GET', 'me', null, c)).code, 401)
-  assert.equal((await act(ad, 'saveUser', { id: 'u3', name: 'Mira', role: 'GL', area: 'x', username: 'mira' })).code, 409)
+  assert.equal((await act(ad, 'saveUser', { id: 'u3', name: 'Mira', role: 'GL', areas: null, username: 'mira' })).code, 409)
 })
 test('berkas di luar folder aplikasi tidak bisa dibuka', async () => {
   for (const p of ['/%2e%2e/%2e%2e/etc/passwd', '/demo.db/..%2f..%2fetc/passwd']) assert.equal((await fetch(U + p)).status, 404)

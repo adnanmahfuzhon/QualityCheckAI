@@ -2,12 +2,13 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { seed } from './data.js'
 import { createCore, compare, queueOf, openNg, findCycle } from './core.js'
+import { scope } from './logic.js'
 import { toast } from './nav.js'
 
 export { queueOf, openNg, findCycle }
 export const LOCAL = import.meta.env.MODE === 'pages'
 const KEY = 'qualitycheckai.v3'
-const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs', 'marks']
+const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs', 'marks', 'versions']
 const idOf = (x) => x.id ?? x.jobId
 
 let state = null // null berarti belum masuk atau belum tersambung
@@ -89,22 +90,24 @@ async function enter() {
 
 /* ---------- Pratinjau tanpa server ---------- */
 let core
-const keepLocal = () => { try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* tetap jalan tanpa simpan */ } }
+/** Layar hanya memegang data di area pengguna yang masuk. */
+const show = (userId = state?.userId) => { const all = core.get(); state = { ...scope(all.users.find((u) => u.id === userId), all), userId } }
+const keepLocal = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...core.get(), userId: state.userId })) } catch { /* tetap jalan tanpa simpan */ } }
 if (LOCAL) {
   let s
   try { s = JSON.parse(localStorage.getItem(KEY)) } catch { /* penyimpanan tidak tersedia */ }
   core = createCore(s?.v === 1 ? s : seed(), {
     simulate: true,
-    onChange: (_, next) => { state = { ...next, userId: state.userId }; keepLocal(); emit() },
+    onChange: () => { show(); keepLocal(); emit() },
     onLive: (jobId, L) => { if (L) live[jobId] = L; else delete live[jobId] },
   })
-  state = { ...core.get(), userId: s?.userId || null }
+  show(s?.userId || null)
   setInterval(() => { if (me()) core.advance() }, 100)
   setInterval(() => { if (me()) core.checkReminders() }, 5000)
 } else enter().catch(() => setSession({ ready: true }))
 
 export const login = async (username, password) => { await api('POST', 'login', { username, password }); await enter() }
-export const loginLocal = (id) => { state = { ...state, userId: id }; keepLocal(); emit() }
+export const loginLocal = (id) => { show(id); keepLocal(); emit() }
 export async function logout() {
   if (LOCAL) return loginLocal(null)
   await api('POST', 'logout', {}).catch(() => {})
@@ -143,15 +146,26 @@ export const removeLabel = async (id) => { await segQueue; return act('removeLab
 export const sendMaster = async (id) => { await segQueue; return act('sendMaster', { id }) }
 export const approve = (id) => act('approve', { id })
 export const giveBack = (id, note) => act('giveBack', { id, note })
-export const saveSteps = (jobId, model, steps, more) => act('saveSteps', { jobId, model, steps, ...more })
-export const setCamera = (jobId, p) => act('setCamera', { jobId, ...p })
+export const saveSteps = (jobId, model, steps) => act('saveSteps', { jobId, model, steps })
+export const importSteps = (p) => act('importSteps', p)
+export const useVersion = (id) => act('useVersion', { id })
+export const setTakt = (plantId, takt) => act('setTakt', { plantId, takt })
+export const skipUnit = (jobId, unitId) => act('skipUnit', { jobId, unitId })
+export const newClip = (p) => act('newClip', p)
+export async function removeClip(id) { await segQueue; const r = await act('removeClip', { id }); if (r && LOCAL) dropFile(id); return r }
+export const saveMap = (p) => act('saveMap', p)
+export const saveArea = (p) => act('saveArea', p)
+export const removeArea = (id) => act('removeArea', { id })
+/** Model AI yang dipakai kamera sebuah job. null berarti model bawaan. */
+export const detectorOf = (s, jobId) => s.detectors.find((d) => d.id === s.cameras.find((c) => c.jobId === jobId)?.aiId) || null
+export const setCamera = (id, p) => act('setCamera', { id, ...p })
 export const demoSwap = (jobId) => act('demoSwap', { jobId })
 export const saveUser = (u) => act('saveUser', u)
 export const saveRules = (r) => act('saveRules', r)
 export const setTrial = (jobId, model, used) => act('setTrial', { jobId, model, used })
 export const readNotifs = (id) => act('readNotifs', { id })
 export async function resetData() {
-  if (LOCAL) { const s = seed(); for (const k in live) delete live[k]; core.reset(s); state = { ...core.get(), userId: state.userId }; keepLocal(); emit(); return true }
+  if (LOCAL) { const s = seed(); for (const k in live) delete live[k]; core.reset(s); show(); keepLocal(); emit(); return true }
   try { await api('POST', 'reset', {}); return true } catch (e) { toast(e.message); return false }
 }
 
@@ -201,22 +215,22 @@ export async function putVideo(id, blob) {
   try { const d = await idb(); d.transaction('video', 'readwrite').objectStore('video').put(blob, id) } catch { /* tetap ada di memori */ }
   return true
 }
+async function dropFile(id) {
+  delete mem[id]
+  try { const d = await idb(); d.transaction('video', 'readwrite').objectStore('video').delete(id) } catch { /* tidak tersimpan */ }
+}
+const fileKey = (id) => (id === 'lama' ? 'model' : 'model-' + id)
 /** Model YOLOX hasil latihan. info: { name, names }. */
 export async function putModel(file, info) {
-  if (LOCAL) { await putVideo('model', file); core.setDetector({ ...info, by: me().name, at: Date.now() }); return true }
+  if (LOCAL) { await putVideo(fileKey(core.addDetector({ ...info, by: me().name })), file); return true }
   const r = await fetch('/api/model', { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-model': encodeURIComponent(JSON.stringify(info)) }, body: file }).catch(() => null)
   if (!r?.ok) { toast((await r?.json().catch(() => null))?.error || 'Model gagal dikirim ke server.'); return false }
   return true
 }
-export async function removeModel() {
-  if (LOCAL) { core.setDetector(null); return true }
-  const r = await fetch('/api/model', { method: 'DELETE' }).catch(() => null)
-  if (!r?.ok) toast('Model gagal dilepas.')
-  return !!r?.ok
-}
-export async function getModel() {
-  if (LOCAL) return getVideo('model')
-  const r = await fetch('/api/model').catch(() => null)
+export async function removeModel(id) { const r = await act('removeDetector', { id }); if (r && LOCAL) dropFile(fileKey(id)); return r }
+export async function getModel(id) {
+  if (LOCAL) return getVideo(fileKey(id))
+  const r = await fetch('/api/model/' + id).catch(() => null)
   return r?.ok ? r.blob() : null
 }
 export async function getVideo(id) {

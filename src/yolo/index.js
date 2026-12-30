@@ -20,13 +20,13 @@ export async function inspect(file) {
 
 let cur = null
 async function get(detector, loadCustom) {
-  const key = detector?.at || 'bawaan'
+  const key = detector?.id || 'bawaan'
   if (cur?.key === key) return cur
   cur?.m.then((m) => m.close()).catch(() => {})
   const mine = { key, names: detector ? detector.names : BUILTIN.names }
   mine.m = (async () => {
     let buf
-    if (detector) { const b = await loadCustom(); if (!b) throw new Error('Berkas model hasil latihan tidak ditemukan.'); buf = await b.arrayBuffer() } else {
+    if (detector) { const b = await loadCustom(detector.id); if (!b) throw new Error('Berkas model hasil latihan tidak ditemukan.'); buf = await b.arrayBuffer() } else {
       const r = await fetch(new URL('models/yolox_tiny.onnx', document.baseURI)).catch(() => null)
       if (!r?.ok) throw new Error('Model YOLO tidak bisa diunduh.')
       buf = await r.arrayBuffer()

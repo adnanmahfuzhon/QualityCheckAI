@@ -15,6 +15,13 @@ const AREAS = [
   { x: 0.23, y: 0.38, w: 0.4, h: 0.34 }, { x: 0.24, y: 0.36, w: 0.62, h: 0.26 }, { x: 0.23, y: 0.37, w: 0.64, h: 0.34 }, { x: 0.22, y: 0.3, w: 0.6, h: 0.3 },
 ]
 
+/** Isi manifest contoh: urutan model acak, nomor dan VIN karangan. */
+const FIXED = { 17: 0, 58: 0, 103: 1, 112: 1, 122: 1, 139: 1, 143: 1, 144: 0 }
+export const demoUnits = (from, count) => Array.from({ length: count }, (_, i) => {
+  const no = from + i, r = rng(no * 7919)(), seq = String(no).padStart(4, '0')
+  return { id: `u${no}`, seq, suffix: r < 0.5 ? 'A1' : 'B2', vin: `CONTOH${String(100000 + no)}`, model: MODELS[FIXED[no] ?? (r < 0.45 ? 0 : 1)] }
+})
+
 function rng(seed) {
   let a = seed
   return () => {
@@ -57,7 +64,7 @@ function seedCycles(job, modelOf, operatorId, count, now, special, seed) {
   const r = rng(seed)
   const out = []
   for (let no = 1; no <= count; no++) {
-    const end = now - (count - no) * 112000 - 9000
+    const end = now - (count - no) * 144000 - 9000
     const sp = special[no], model = modelOf(no), work0 = stepsOf(job, model), segs = makeSegs(work0, total(work0))
     const steps = work0.map((s, i) => {
       const dur = +(s.target * (0.86 + r() * 0.16)).toFixed(1)
@@ -70,7 +77,7 @@ function seedCycles(job, modelOf, operatorId, count, now, special, seed) {
     })
     const work = steps.reduce((a, s) => a + s.dur, 0)
     const idle = +(r() * 3).toFixed(1)
-    out.push({ id: `${job.id}-${no}`, no, jobId: job.id, model, operatorId, start: end - (work + idle) * 1000, end, work, idle, dur: work + idle, steps })
+    out.push({ id: `${job.id}-${no}`, no, jobId: job.id, model, operatorId, start: end - (work + idle) * 1000, end, work, idle, dur: work + idle, takt: 144, unit: demoUnits(no, 1)[0], steps })
   }
   return out
 }
@@ -87,7 +94,7 @@ export function seed(now = Date.now()) {
   draft.segs = draft.segs.map((g, i) => (i < 4 ? g : { ...g, s: null, e: null, area: null }))
   const ap = { approvedBy: 'Sinta Maharani', approvedAt: now - D + 3600000 }
   const cycles = [
-    ...seedCycles(job('panoramic'), (no) => MODELS[no <= 60 ? 0 : 1], 'o1', 142, now, {
+    ...seedCycles(job('panoramic'), (no) => demoUnits(no, 1)[0].model, 'o1', 142, now, {
       17: { step: 23, kind: 'ng', decision: 'ng', closed: { cause: 'Operator baru belum hafal urutan', action: 'Glass primer dicek ulang, operator dilatih lagi' } },
       58: { step: 21, kind: 'ng', decision: 'ng', closed: { cause: 'Botol primer habis', action: 'Primer dioles ulang, stok ditambah' } },
       103: { step: 7, kind: 'skip', decision: 'ng', closed: { cause: 'Terburu-buru karena part terlambat', action: 'Glass primer dicek sebelum unit lanjut' } },
@@ -110,29 +117,29 @@ export function seed(now = Date.now()) {
     ],
     labels: LABELS,
     marks: [{ id: 'm1@0', masterId: 'm1', t: 0, by: 'Arif Setiawan', at: now - D, boxes: [['l3', 0.23, 0.06, 0.29, 0.48], ['l2', 0.255, 0.42, 0.06, 0.1], ['l1', 0.455, 0.34, 0.07, 0.11], ['l4', 0.24, 0.34, 0.63, 0.34], ['l5', 0.61, 0, 0.15, 0.33]].map(([label, x, y, w, h]) => ({ label, x, y, w, h })) }],
-    detector: null,
     cycles,
     trial: {},
     // contoh isi Henkaten Board, diganti data asli setelah tersambung
-    henkaten: { at: now - 5 * 3600000, changes: [{ id: 'g1', at: now - 5 * 3600000, jobId: 'panoramic', from: 'Fajar Nugraha', to: 'Raka Wijaya' }] },
+    henkaten: { at: now - 6 * 3600000, changes: [{ id: 'g1', at: now - 6 * 3600000, jobId: 'panoramic', from: 'Fajar Nugraha', to: 'Raka Wijaya' }] },
     operators: [
-      { id: 'o1', nik: '100234', name: 'Raka Wijaya', shift: 'Pagi', jobId: 'panoramic', on: true, since: now - 5 * 3600000 },
+      { id: 'o1', nik: '100234', name: 'Raka Wijaya', shift: 'Pagi', jobId: 'panoramic', on: true, since: now - 6 * 3600000 },
       { id: 'o4', nik: '100260', name: 'Fajar Nugraha', shift: 'Malam', jobId: 'panoramic', on: false },
     ],
     users: [
       { id: 'u1', username: 'sinta', name: 'Sinta Maharani', role: 'GL', area: 'Trim 2', last: now - 3600000 },
       { id: 'u2', username: 'hendra', name: 'Hendra Kusuma', role: 'SH', area: 'Semua area', last: now - 7200000 },
       { id: 'u3', username: 'mira', name: 'Mira Anggraini', role: 'Admin', area: 'Semua area', last: now - D },
-      { id: 'u4', username: 'arif', name: 'Arif Setiawan', role: 'GL', area: 'Trim 1', last: now - D },
+      { id: 'u4', username: 'arif', name: 'Arif Setiawan', role: 'GL', area: 'Trim 2', last: now - D },
       { id: 'u5', username: 'lina', name: 'Lina Permata', role: 'Pemantau', area: 'Semua area', last: now - 2 * D },
     ],
     notifs: [
-      ...queue.map(({ c, s, i }) => ({ id: `n-${c.id}-${i}`, kind: s.res, title: `Langkah ${i + 1} siklus ${c.no} ${s.res === 'ng' ? 'dinilai NG' : 'perlu dicek'}`, text: `${job(c.jobId).name}. ${s.reason}`, at: c.end, to: `/keputusan/${c.id}/${i}`, read: false })),
-      { id: 'n-rev', kind: 'cek', title: 'Master Prepare Glass, Avanza menunggu persetujuan', text: 'Dibuat oleh Arif Setiawan.', at: now - 5400000, to: '/review/m3', read: false },
-      { id: 'n-ok', kind: 'ok', title: 'Master Prepare Glass, Yaris Cross disetujui', text: 'Disetujui oleh Sinta Maharani.', at: now - D + 3600000, to: '/review/m1', read: true },
+      ...queue.map(({ c, s, i }) => ({ id: `n-${c.id}-${i}`, kind: s.res, title: `Langkah ${i + 1} siklus ${c.no} ${s.res === 'ng' ? 'dinilai NG' : 'perlu dicek'}`, text: `${job(c.jobId).name}. ${s.reason}`, at: c.end, jobId: c.jobId, to: `/keputusan/${c.id}/${i}`, read: false })),
+      { id: 'n-rev', kind: 'cek', title: 'Master Prepare Glass, Avanza menunggu persetujuan', text: 'Dibuat oleh Arif Setiawan.', at: now - 5400000, jobId: 'panoramic', to: '/review/m3', read: false },
+      { id: 'n-ok', kind: 'ok', title: 'Master Prepare Glass, Yaris Cross disetujui', text: 'Disetujui oleh Sinta Maharani.', at: now - D + 3600000, jobId: 'panoramic', to: '/review/m1', read: true },
     ].sort((a, b) => b.at - a.at),
     remind: {},
-    select: { panoramic: 'Yaris Cross' },
+    select: { panoramic: 'auto' },
+    manifest: { at: now - 6 * 3600000, units: demoUnits(143, 40) }, pos: {},
     counter: { panoramic: 142 },
     userId: null,
   }
@@ -140,6 +147,6 @@ export function seed(now = Date.now()) {
 
 /** Isi awal server tanpa data contoh: job dan aturan ada, sisanya diisi lewat aplikasi. */
 export const emptySeed = () => ({
-  v: 1, rules: DEFAULT_RULES, jobs: JOBS, models: MODELS, cameras: [], masters: [], labels: LABELS, marks: [], detector: null, cycles: [], trial: {}, operators: [], henkaten: { at: null, changes: [] }, users: [], notifs: [], remind: {}, counter: {},
-  select: Object.fromEntries(JOBS.map((j) => [j.id, MODELS[0]])),
+  v: 1, rules: DEFAULT_RULES, jobs: JOBS, models: MODELS, cameras: [], masters: [], labels: LABELS, marks: [], cycles: [], trial: {}, operators: [], henkaten: { at: null, changes: [] }, users: [], notifs: [], remind: {}, counter: {},
+  select: Object.fromEntries(JOBS.map((j) => [j.id, 'auto'])),
 })

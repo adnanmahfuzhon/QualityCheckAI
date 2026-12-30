@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCore } from '../src/core.js'
 import { seed } from '../src/data.js'
-import { stepsOf } from '../src/logic.js'
+import { stepsOf, scope } from '../src/logic.js'
 
 const ok = { left: 5, right: 5 }
 const make = () => { const core = createCore(seed()); const send = (type, x = {}) => core.ingest({ type, jobId: 'panoramic', ...x }); return { core, send } }
@@ -35,6 +35,7 @@ test('model tanpa master tidak dinilai, kamera mati memutus siklus', () => {
   core.reset({ ...core.get(), masters: core.get().masters.filter((m) => m.model !== 'Avanza') })
   assert.throws(() => send('start', { model: 'Avanza' }), /belum siap/)
   send('start')
+  assert.equal(core.live.panoramic.unit.id, 'u143')
   send('camera', { on: false })
   assert.equal(core.live.panoramic, undefined)
   assert.throws(() => send('step', { step: 1 }), /Tidak ada siklus/)
@@ -74,6 +75,8 @@ test('data versi lama tetap terbuka', () => {
   const s = createCore(old).get()
   assert.deepEqual(s.henkaten, { at: null, changes: [] })
   assert.equal(s.users.at(-1).role, 'Pemantau')
+  assert.deepEqual(s.users.at(-1).areas, [])
+  assert.deepEqual(s.users[1].areas, null)
 })
 
 const gl = (core) => core.get().users.find((u) => u.role === 'GL')
@@ -81,7 +84,7 @@ const work = [{ name: 'Ambil kaca', target: 2.5, hand: 'any' }, { name: 'Cek pri
 test('urutan kerja diganti per model, master lama jadi riwayat', () => {
   const { core, send } = make(), user = gl(core), arg = { jobId: 'panoramic', model: 'Avanza', steps: work }
   assert.throws(() => core.act(user, 'saveSteps', arg), /dikunci/)
-  core.act(user, 'saveSteps', { ...arg, name: 'Kaca atap', replace: true })
+  core.act(user, 'importSteps', { ...arg, name: 'Kaca atap', use: true })
   const s = core.get(), job = s.jobs[0]
   assert.deepEqual([job.name, stepsOf(job, 'Avanza').length, stepsOf(job, 'Yaris Cross').length], ['Kaca atap', 2, 23])
   assert.equal(s.masters.find((m) => m.id === 'm2').steps.length, 29)
@@ -93,7 +96,7 @@ test('urutan kerja diganti per model, master lama jadi riwayat', () => {
 test('mode contoh langsung menjalankan urutan kerja yang baru', () => {
   const core = createCore(seed(), { simulate: true }), user = gl(core)
   core.act(user, 'selectModel', { jobId: 'panoramic', model: 'Avanza' })
-  core.act(user, 'saveSteps', { jobId: 'panoramic', model: 'Avanza', steps: work, replace: true })
+  core.act(user, 'importSteps', { jobId: 'panoramic', model: 'Avanza', steps: work, use: true })
   core.advance()
   assert.deepEqual(core.live.panoramic.names, ['Ambil kaca', 'Cek primer'])
 })
@@ -112,4 +115,75 @@ test('data versi lama dengan satu urutan kerja untuk semua model tetap terbuka',
   const old = seed()
   old.jobs = [{ ...old.jobs[0], steps: work }]
   assert.equal(stepsOf(createCore(old).get().jobs[0], 'Avanza').length, 2)
+})
+
+test('versi lama urutan kerja bisa dipakai lagi beserta masternya', () => {
+  const { core } = make(), user = gl(core), v1 = core.get().jobs[0].ver.Avanza
+  const v2 = core.act(user, 'importSteps', { jobId: 'panoramic', model: 'Avanza', steps: work, file: 'baru.csv' })
+  assert.equal(core.get().jobs[0].ver.Avanza, v1)
+  core.act(user, 'useVersion', { id: v2 })
+  assert.equal(core.get().masters.some((m) => m.model === 'Avanza' && m.status === 'approved'), false)
+  core.act(user, 'useVersion', { id: v1 })
+  assert.deepEqual(core.get().masters.filter((m) => m.model === 'Avanza').map((m) => m.status), ['approved', 'review'])
+  assert.equal(stepsOf(core.get().jobs[0], 'Avanza').length, 29)
+  assert.equal(core.get().versions.find((v) => v.id === v2).to > 0, true)
+  assert.throws(() => core.act(user, 'useVersion', { id: v1 }), /sudah dipakai/)
+})
+test('takt time per plant dicatat di siklus dan tidak mengubah riwayat', () => {
+  const { core, send } = make(), user = gl(core)
+  send('start'); send('end')
+  core.act(user, 'setTakt', { plantId: 'p2', takt: 120 })
+  send('start'); send('end')
+  assert.deepEqual(core.get().cycles.slice(-2).map((c) => c.takt), [144, 120])
+  assert.throws(() => core.act(core.get().users.find((u) => u.role === 'Pemantau'), 'setTakt', { plantId: 'p2', takt: 1 }), /Peran/)
+})
+test('model kendaraan mengikuti urutan manifest, dan bisa dibetulkan', () => {
+  const { core, send } = make(), user = gl(core)
+  core.receive([{ seq: '9001', model: 'Avanza', vin: 'X1' }, { seq: '9002', model: 'Yaris Cross', vin: 'X2' }])
+  assert.equal(send('start').model, 'Yaris Cross'); send('end')
+  assert.equal(send('start').model, 'Avanza'); send('end')
+  assert.deepEqual(core.get().cycles.slice(-2).map((c) => c.unit.id), ['u143', 'u144'])
+  assert.equal(send('start', { unitId: 'X1' }).model, 'Avanza'); send('end')
+  core.act(user, 'skipUnit', { jobId: 'panoramic', unitId: 'X2' })
+  assert.throws(() => send('start'), /manifest/)
+  core.act(user, 'selectModel', { jobId: 'panoramic', model: 'Avanza' })
+  send('start')
+  assert.equal(core.live.panoramic.unit, null)
+})
+test('mapping: satu job satu kamera, pindah job harus simpan posisi lagi', () => {
+  const { core } = make(), ad = core.get().users.find((u) => u.role === 'Admin'), c = core.get().cameras[0]
+  const m = { name: 'Kamera 2', url: 'rtsp://x', jobId: 'panoramic', aiId: 'bawaan' }
+  assert.throws(() => core.act(ad, 'saveMap', m), /sudah memakai/)
+  assert.throws(() => core.act(ad, 'saveMap', { ...m, aiId: 'zz' }), /tidak dikenal/)
+  const id = core.act(ad, 'saveMap', { ...m, jobId: '' })
+  core.act(ad, 'saveMap', { id: c.id, name: c.name, url: c.url, jobId: null, aiId: 'bawaan' })
+  core.act(ad, 'saveMap', { ...m, id })
+  assert.equal(core.get().cameras[0].ref, null)
+  assert.equal(core.get().cameras[1].jobId, 'panoramic')
+  const ai = core.addDetector({ name: 'a.onnx', names: ['Kaca'], by: 'x' })
+  core.act(ad, 'saveMap', { ...m, id, aiId: ai })
+  assert.throws(() => core.act(ad, 'removeDetector', { id: ai }), /masih dipakai/)
+})
+test('area membatasi job yang bisa dilihat dan diubah', () => {
+  const { core } = make(), ad = core.get().users.find((u) => u.role === 'Admin')
+  const id = core.act(ad, 'saveArea', { name: 'Final', jobIds: [] }), u = core.get().users.find((x) => x.role === 'GL')
+  core.act(ad, 'saveUser', { id: u.id, name: u.name, role: 'GL', areas: [id] })
+  const me = core.get().users.find((x) => x.id === u.id), v = scope(me, core.get())
+  assert.deepEqual([v.jobs, v.cycles, v.masters, v.marks, v.cameras, v.notifs, v.versions].map((x) => x.length), [0, 0, 0, 0, 0, 0, 0])
+  assert.equal(scope(ad, core.get()).jobs.length, 1)
+  for (const [a, x] of [['newClip', { jobId: 'panoramic', model: 'Avanza', dur: 5, name: 'x' }], ['saveSeg', { id: 'm7', k: 0, patch: {} }], ['decide', { cycleId: 'panoramic-139', i: 6, res: 'ok' }]]) assert.throws(() => core.act(me, a, x), /luar area/)
+  assert.throws(() => core.act(ad, 'removeArea', { id }), /masih dipakai/)
+})
+test('titik tangan dari program AI menjalankan siklus', () => {
+  const { core, send } = make(), user = gl(core)
+  core.act(user, 'importSteps', { jobId: 'panoramic', model: 'Yaris Cross', steps: work, use: true })
+  const id = core.act(user, 'newMaster', { jobId: 'panoramic', model: 'Yaris Cross', dur: 3 })
+  ;[0.1, 0.6].forEach((x, k) => core.act(user, 'saveSeg', { id, k, patch: { s: k, e: k + 1, area: { x, y: 0.1, w: 0.2, h: 0.2 } } }))
+  core.act(user, 'sendMaster', { id }); core.act(user, 'approve', { id })
+  const t0 = Date.now() - 20000, at = (x) => ({ x, y: 0.2 }), out = []
+  for (let k = 0; k <= 60; k++) out.push(...send('frame', { at: t0 + k * 100, left: at(k < 5 ? 0.45 : k < 25 ? 0.2 : 0.7), right: at(0.45) }).events || [])
+  // tangan masih di area 2, jadi langkah terakhir belum selesai
+  assert.deepEqual(out, ['start', 'step', 'step-end', 'step'])
+  for (let k = 61; k <= 75; k++) send('frame', { at: t0 + k * 100, left: at(0.45), right: at(0.45) })
+  assert.deepEqual(core.get().cycles.at(-1).steps.map((x) => x.res), ['ok', 'ok'])
 })
