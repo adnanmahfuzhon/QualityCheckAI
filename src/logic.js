@@ -51,7 +51,8 @@ export function judgeStep(obs, hand, rules = DEFAULT_RULES, minSec = rules.minSe
     return { res: rules.hidden, reason: `${name[h]} tidak terlihat selama ${dtk(hiddenSec[h])} detik.` }
   }
   const h = failed.find((x) => obs[x] + hiddenSec[x] < minSec)
-  return { res: 'ng', reason: `${name[h]} ${obs[h] < 0.05 ? 'tidak masuk' : `hanya ${dtk(obs[h])} detik di`} area kerja. Minimalnya ${dtk(minSec)} detik.` }
+  const who = hand === 'any' ? 'Tangan' : name[h]
+  return { res: 'ng', reason: `${who} ${obs[h] < 0.05 ? 'tidak masuk' : `hanya ${dtk(obs[h])} detik di`} area kerja. Minimalnya ${dtk(minSec)} detik.` }
 }
 
 /** Hasil akhir langkah: keputusan GL menang atas hasil AI. */
@@ -74,6 +75,11 @@ export function escalation(at, now, rules = DEFAULT_RULES) {
 /** Satu master aktif untuk setiap job dan model kendaraan. */
 export const activeMaster = (masters, jobId, model) =>
   masters.find((m) => m.jobId === jobId && m.model === model && m.status === 'approved')
+
+/** Urutan kerja bisa berbeda untuk setiap model kendaraan. */
+export const stepsOf = (job, model) => job.steps[model] || []
+/** Master lama menyimpan urutan kerja yang berlaku saat direkam. */
+export const masterSteps = (job, m) => m.steps || stepsOf(job, m.model)
 
 export function readiness(state, jobId, model) {
   const cam = state.cameras.find((c) => c.jobId === jobId)

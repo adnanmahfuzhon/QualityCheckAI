@@ -8,11 +8,11 @@ import path from 'node:path'
 import { createCore, compare, fail, isOpenCycle } from '../src/core.js'
 import { seed, emptySeed } from '../src/data.js'
 import { can } from '../src/logic.js'
-import { openDb, diff } from './db.js'
+import { openDb, diff, EMPTY } from './db.js'
 import { createAuth, sameKey, checkPassword } from './auth.js'
 
 const KEEP = 1500, SEND = 500, MAX_VIDEO = 500 * 1024 * 1024
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon' }
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon', '.wasm': 'application/wasm', '.mjs': 'text/javascript' }
 
 export async function createApp({ dataDir, dist, demo = false, password, aiKey = '', henkatenKey = '', https = false }) {
   const videos = path.join(dataDir, 'video')
@@ -25,7 +25,7 @@ export async function createApp({ dataDir, dist, demo = false, password, aiKey =
     if (demo) { const { userId, ...s } = seed(); state = { ...s, pending: {} } } else {
       state = { ...emptySeed(), pending: {}, users: [{ id: 'u1', username: 'admin', name: 'Admin', role: 'Admin', area: 'Semua area', last: null }] }
     }
-    store.write(diff({ jobs: [], cameras: [], masters: [], cycles: [], operators: [], users: [], notifs: [] }, state))
+    store.write(diff(EMPTY, state))
   }
   const without = state.users.filter((u) => !auth.has(u.id))
   if (without.length) {
@@ -145,12 +145,40 @@ export async function createApp({ dataDir, dist, demo = false, password, aiKey =
       // akun dan kata sandi tetap, hanya data kerja yang kembali ke contoh
       const next = { ...s, users: core.get().users, pending: {} }
       store.db.exec("DELETE FROM cycle; DELETE FROM item WHERE kind<>'users'; DELETE FROM kv")
-      store.write(diff({ jobs: [], cameras: [], masters: [], cycles: [], operators: [], users: next.users, notifs: [] }, next))
+      store.write(diff({ ...EMPTY, users: next.users }, next))
       core.reset(next)
       for (const c of clients) c.res.end()
       store.audit(u.id, 'reset')
       json(res, 200, { ok: true })
     },
+  }
+  async function saveFile(req, file, max, msg) {
+    let n = 0
+    const tmp = `${file}.${randomBytes(4).toString('hex')}`
+    const cap = new Transform({ transform(c, _, cb) { n += c.length; cb(n > max ? Object.assign(new Error(msg), { code: 413 }) : null, c) } })
+    try { await pipeline(req, cap, createWriteStream(tmp)); renameSync(tmp, file) } catch (e) { rmSync(tmp, { force: true }); throw e }
+    return n
+  }
+  /** Model YOLOX hasil latihan. Nama kelas dikirim di header supaya berkasnya bisa langsung ditulis. */
+  async function model(req, res) {
+    const u = who(req), file = path.join(dataDir, 'model.onnx')
+    if (req.method === 'GET') {
+      need(u, 'lihat')
+      if (!core.get().detector || !existsSync(file)) fail('Model hasil latihan belum ada.', 404)
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': statSync(file).size, 'cache-control': 'private, no-store' })
+      return pipeline(createReadStream(file), res)
+    }
+    need(u, 'atur')
+    if (req.method === 'DELETE') { core.setDetector(null); rmSync(file, { force: true }); store.audit(u.id, 'model-hapus'); return json(res, 200, { ok: true }) }
+    if (req.method !== 'PUT' || req.headers['content-type'] !== 'application/octet-stream') fail('Jenis berkas tidak didukung.', 415)
+    let d
+    try { d = JSON.parse(decodeURIComponent(req.headers['x-model'] || '')) } catch { fail('Keterangan model salah.') }
+    const good = (x, n) => typeof x === 'string' && x.trim() && x.length <= n
+    if (!good(d?.name, 120) || !Array.isArray(d.names) || !d.names.length || d.names.length > 80 || !d.names.every((x) => good(x, 40))) fail('Keterangan model salah.')
+    await saveFile(req, file, 300 * 1024 * 1024, 'Model terlalu besar.')
+    core.setDetector({ name: d.name, names: d.names, by: u.name, at: Date.now() })
+    store.audit(u.id, 'model-pasang', { name: d.name })
+    json(res, 200, { ok: true })
   }
   async function video(req, res, id) {
     const u = who(req)
@@ -166,10 +194,7 @@ export async function createApp({ dataDir, dist, demo = false, password, aiKey =
     if (m.status !== 'draft' || m.video) fail('Rekaman ini sudah tersimpan.', 409)
     const type = (req.headers['content-type'] || '').split(';')[0]
     if (!['video/webm', 'video/mp4'].includes(type)) fail('Jenis video tidak didukung.', 415)
-    let n = 0
-    const tmp = `${file}.${randomBytes(4).toString('hex')}`
-    const cap = new Transform({ transform(c, _, cb) { n += c.length; cb(n > MAX_VIDEO ? Object.assign(new Error('Video terlalu besar.'), { code: 413 }) : null, c) } })
-    try { await pipeline(req, cap, createWriteStream(tmp)); renameSync(tmp, file) } catch (e) { rmSync(tmp, { force: true }); throw e }
+    await saveFile(req, file, MAX_VIDEO, 'Video terlalu besar.')
     core.upMaster(id, { video: type })
     json(res, 200, { ok: true })
   }
@@ -185,11 +210,12 @@ export async function createApp({ dataDir, dist, demo = false, password, aiKey =
   const server = http.createServer(async (req, res) => {
     res.setHeader('x-content-type-options', 'nosniff')
     res.setHeader('referrer-policy', 'no-referrer')
-    res.setHeader('content-security-policy', "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+    res.setHeader('content-security-policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
     res.setHeader('permissions-policy', 'camera=(self), microphone=(), geolocation=()')
     try {
       const url = new URL(req.url, 'http://x'), p = decodeURIComponent(url.pathname)
       if (!p.startsWith('/api/')) return await files(req, res, p)
+      if (p === '/api/model') return await model(req, res)
       const v = /^\/api\/video\/(\w+)$/.exec(p)
       if (v) return await video(req, res, v[1])
       const k = `${req.method} ${p.slice(5)}`

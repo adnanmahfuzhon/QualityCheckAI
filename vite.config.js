@@ -1,10 +1,12 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { viteSingleFile } from 'vite-plugin-singlefile'
 
+// mode "pages": demo tanpa server untuk GitHub Pages, data tersimpan di browser
 export default defineConfig(({ mode }) => ({
   base: './',
+  plugins: [react()],
+  worker: { format: 'es' },
+  optimizeDeps: { exclude: ['onnxruntime-web'] },
   server: { proxy: { '/api': 'http://localhost:8080' } },
-  plugins: [react(), ...(mode === 'single' ? [viteSingleFile()] : [])],
-  build: mode === 'single' ? { outDir: 'dist-single', assetsInlineLimit: 1e8 } : {},
+  build: { outDir: mode === 'pages' ? 'dist-pages' : 'dist', chunkSizeWarningLimit: 800 },
 }))

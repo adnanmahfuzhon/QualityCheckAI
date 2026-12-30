@@ -2,13 +2,15 @@
 
 Platform pemantauan kerja secara live. Kamera tetap di area job, AI menilai setiap langkah kerja (OK, NG, atau Perlu dicek), dan GL memutuskan langkah yang diragukan.
 
-Job uji coba pertama: pemasangan kaca panoramic di mobil.
+Job uji coba pertama: **Prepare Glass**, untuk Avanza dan Yaris Cross. Urutan kerjanya ada di `src/work.js`.
+
+Demo: https://adnanmahfuzhon.github.io/QualityCheckAI/ (berjalan di browser tanpa server, data tersimpan di browser masing-masing).
 
 ## Status versi ini
 
-**Sudah bekerja:** server dan database, login dengan kata sandi, hak akses per peran yang dijaga server, pemantauan live yang sama di semua layar, rekam dan simpan video master, anotasi, persetujuan master, keputusan GL, penutupan NG, pengingat GL dan SH, operator mengikuti data Henkaten Board, riwayat, dan unduh Excel.
+**Sudah bekerja:** server dan database, login dengan kata sandi, hak akses per peran yang dijaga server, pemantauan live yang sama di semua layar, rekam dan simpan video master, impor urutan kerja per model, anotasi langkah dan area kerja, anotasi kotak objek dengan bantuan YOLO, unduh data latih, pasang model hasil latihan, persetujuan master, keputusan GL, penutupan NG, pengingat GL dan SH, operator mengikuti data Henkaten Board, riwayat, dan unduh Excel.
 
-**Belum ada:** sambungan ke Henkaten Board yang asli, sambungan kamera RTSP, program AI yang membaca gambar, klip video per langkah, jadwal produksi, deteksi kamera bergeser, dan pengiriman ke SW Observation. Gambar di layar live masih gambar contoh.
+**Belum ada:** sambungan ke Henkaten Board yang asli, sambungan kamera RTSP, program AI yang membaca gambar kamera live (penilaian OK/NG masih simulasi dan belum memakai YOLO), klip video per langkah, jadwal produksi, deteksi kamera bergeser, dan pengiriman ke SW Observation. Gambar di layar live masih gambar contoh.
 
 ## Menjalankan
 
@@ -37,7 +39,7 @@ npm start        # hanya ada pengguna "admin", kata sandinya wajib diganti saat 
 
 Browser hanya membuka kamera (rekam master) lewat `https` atau `localhost`. Jangan simpan kata sandi, kunci, nama asli, atau video pabrik di repo ini.
 
-Pengembangan: jalankan `npm run server` dan `npm run dev` di dua terminal. `npm test` menguji aturan, inti, dan server.
+Pengembangan: jalankan `npm run server` dan `npm run dev` di dua terminal. `npm run build:pages` membuat demo tanpa server di `dist-pages/`, dan `npm test` menguji aturan, inti, dan server.
 
 ## Susunan kode
 
@@ -48,6 +50,14 @@ Pengembangan: jalankan `npm run server` dan `npm run dev` di dua terminal. `npm 
 | `server/` | HTTP, login, SQLite, video |
 | `src/store.js` | Penghubung layar dengan server |
 | `src/screens/` | Layar |
+| `src/work.js` | Urutan kerja job pilot per model |
+| `src/sequence.js` | Pembaca file CSV urutan kerja |
+| `src/yolo/`, `src/dataset.js` | YOLOX di browser dan pembuat data latih |
+| `training/` | Program dan panduan melatih model |
+
+## YOLO dan data latih
+
+Model bawaan `public/models/yolox_tiny.onnx` adalah YOLOX-Tiny dari Megvii, lisensi Apache 2.0 (`public/models/LICENSE-YOLOX.txt`), dan berjalan di browser lewat onnxruntime-web (MIT). Dari objek di job ini, model bawaan hanya mengenal operator, badan mobil, dan botol. Objek lain perlu dikotakkan di **Anotasi dan master, Kotak objek**, lalu dilatih mengikuti [training/README.md](training/README.md). Model hasil latihan dipasang di menu Model AI dan disimpan server di `DATA_DIR/model.onnx`.
 
 ## Menyambungkan program AI
 
@@ -68,7 +78,7 @@ Jawaban `start` berisi area kerja dan aturan tiap langkah dari master. `obs` ada
 Nama operator tidak diisi di aplikasi ini. Henkaten Board, atau program kecil yang membacanya, mengirim penugasan ke `POST /api/henkaten` dengan header `Authorization: Bearer <HENKATEN_KEY>` setiap ada pergantian.
 
 ```json
-{"assignments":[{"jobId":"panoramic","nik":"100260","name":"Fajar Nugraha","shift":"Malam"},{"jobId":"depan","nik":null}]}
+{"assignments":[{"jobId":"panoramic","nik":"100260","name":"Fajar Nugraha","shift":"Malam"}]}
 ```
 
 `nik` kosong berarti tidak ada operator. Job yang tidak disebut tidak berubah. Bentuk ini usulan, dan bisa disesuaikan setelah format data Henkaten diketahui.

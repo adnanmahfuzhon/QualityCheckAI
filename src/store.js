@@ -1,13 +1,13 @@
-// Data untuk layar. Versi biasa membaca dari server. Versi pratinjau (mode single) menjalankan inti yang sama di browser.
+// Data untuk layar. Versi biasa membaca dari server. Versi pratinjau (mode pages) menjalankan inti yang sama di browser.
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { seed } from './data.js'
 import { createCore, compare, queueOf, openNg, findCycle } from './core.js'
 import { toast } from './nav.js'
 
 export { queueOf, openNg, findCycle }
-export const LOCAL = import.meta.env.MODE === 'single'
-const KEY = 'qualitycheckai.v2'
-const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs']
+export const LOCAL = import.meta.env.MODE === 'pages'
+const KEY = 'qualitycheckai.v3'
+const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs', 'marks']
 const idOf = (x) => x.id ?? x.jobId
 
 let state = null // null berarti belum masuk atau belum tersambung
@@ -131,10 +131,19 @@ export function saveSeg(id, k, patch) {
   return segQueue
 }
 let segQueue = Promise.resolve()
+export function saveBoxes(id, t, boxes) {
+  const key = `${id}@${t}`
+  if (!LOCAL) { const m = { id: key, masterId: id, t, boxes, by: me().name, at: now() }; state = { ...state, marks: state.marks.some((x) => x.id === key) ? state.marks.map((x) => (x.id === key ? m : x)) : [...state.marks, m] }; emit() }
+  segQueue = segQueue.then(() => act('saveBoxes', { id, t, boxes }))
+  return segQueue
+}
+export const addLabel = (name) => act('addLabel', { name })
+export const renameLabel = (id, name) => act('renameLabel', { id, name })
+export const removeLabel = async (id) => { await segQueue; return act('removeLabel', { id }) }
 export const sendMaster = async (id) => { await segQueue; return act('sendMaster', { id }) }
 export const approve = (id) => act('approve', { id })
 export const giveBack = (id, note) => act('giveBack', { id, note })
-export const saveSteps = (jobId, steps) => act('saveSteps', { jobId, steps })
+export const saveSteps = (jobId, model, steps, more) => act('saveSteps', { jobId, model, steps, ...more })
 export const setCamera = (jobId, p) => act('setCamera', { jobId, ...p })
 export const demoSwap = (jobId) => act('demoSwap', { jobId })
 export const saveUser = (u) => act('saveUser', u)
@@ -142,7 +151,7 @@ export const saveRules = (r) => act('saveRules', r)
 export const setTrial = (jobId, model, used) => act('setTrial', { jobId, model, used })
 export const readNotifs = (id) => act('readNotifs', { id })
 export async function resetData() {
-  if (LOCAL) { const { userId, ...s } = seed(); for (const k in live) delete live[k]; core.reset(s); state = { ...core.get(), userId: state.userId }; keepLocal(); emit(); return true }
+  if (LOCAL) { const s = seed(); for (const k in live) delete live[k]; core.reset(s); state = { ...core.get(), userId: state.userId }; keepLocal(); emit(); return true }
   try { await api('POST', 'reset', {}); return true } catch (e) { toast(e.message); return false }
 }
 
@@ -191,6 +200,24 @@ export async function putVideo(id, blob) {
   mem[id] = blob
   try { const d = await idb(); d.transaction('video', 'readwrite').objectStore('video').put(blob, id) } catch { /* tetap ada di memori */ }
   return true
+}
+/** Model YOLOX hasil latihan. info: { name, names }. */
+export async function putModel(file, info) {
+  if (LOCAL) { await putVideo('model', file); core.setDetector({ ...info, by: me().name, at: Date.now() }); return true }
+  const r = await fetch('/api/model', { method: 'PUT', headers: { 'content-type': 'application/octet-stream', 'x-model': encodeURIComponent(JSON.stringify(info)) }, body: file }).catch(() => null)
+  if (!r?.ok) { toast((await r?.json().catch(() => null))?.error || 'Model gagal dikirim ke server.'); return false }
+  return true
+}
+export async function removeModel() {
+  if (LOCAL) { core.setDetector(null); return true }
+  const r = await fetch('/api/model', { method: 'DELETE' }).catch(() => null)
+  if (!r?.ok) toast('Model gagal dilepas.')
+  return !!r?.ok
+}
+export async function getModel() {
+  if (LOCAL) return getVideo('model')
+  const r = await fetch('/api/model').catch(() => null)
+  return r?.ok ? r.blob() : null
 }
 export async function getVideo(id) {
   if (!LOCAL) {

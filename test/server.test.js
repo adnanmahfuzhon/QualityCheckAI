@@ -64,11 +64,11 @@ test('keputusan, tutup NG, dan tersimpan setelah server mulai ulang', async () =
   await start()
   const c = (await call('GET', 'cycle?id=panoramic-139', null, gl)).body
   assert.equal(c.steps[6].closed.cause, 'Primer kurang')
-  assert.equal((await call('GET', 'cycles?job=depan', null, gl)).body.length >= 96, true)
+  assert.equal((await call('GET', 'cycles?job=panoramic', null, gl)).body.length >= 140, true)
 })
 test('rekam, kirim video, anotasi, setujui: tepat satu master aktif', async () => {
   const gl = await login('sinta')
-  const id = (await act(gl, 'newMaster', { jobId: 'panoramic', model: 'Fortuner', dur: 8 })).body.value
+  const id = (await act(gl, 'newMaster', { jobId: 'panoramic', model: 'Yaris Cross', dur: 23 })).body.value
   const v = Buffer.from('isi video')
   const put = (type) => fetch(`${U}/api/video/${id}`, { method: 'PUT', headers: { cookie: gl, 'content-type': type }, body: v })
   assert.equal((await put('text/html')).status, 415)
@@ -76,11 +76,22 @@ test('rekam, kirim video, anotasi, setujui: tepat satu master aktif', async () =
   assert.equal((await put('video/webm')).status, 409)
   assert.equal(await (await fetch(`${U}/api/video/${id}`, { headers: { cookie: gl } })).text(), 'isi video')
   assert.equal((await act(gl, 'sendMaster', { id })).code, 400)
-  for (let k = 0; k < 8; k++) assert.equal((await act(gl, 'saveSeg', { id, k, patch: { s: k, e: k + 1, area: { x: 0.1, y: 0.1, w: 0.3, h: 0.3 } } })).code, 200)
+  for (let k = 0; k < 23; k++) assert.equal((await act(gl, 'saveSeg', { id, k, patch: { s: k, e: k + 1, area: { x: 0.1, y: 0.1, w: 0.3, h: 0.3 } } })).code, 200)
   assert.equal((await act(gl, 'sendMaster', { id })).code, 200)
   assert.equal((await act(gl, 'approve', { id })).code, 200)
-  const on = app.core.get().masters.filter((m) => m.jobId === 'panoramic' && m.model === 'Fortuner' && m.status === 'approved')
+  const on = app.core.get().masters.filter((m) => m.jobId === 'panoramic' && m.model === 'Yaris Cross' && m.status === 'approved')
   assert.deepEqual(on.map((m) => m.id), [id])
+})
+test('model YOLO hanya diganti Admin', async () => {
+  const kirim = (cookie, info = { name: 'a.onnx', names: ['Kaca'] }, method = 'PUT') => fetch(U + '/api/model', { method, headers: { cookie, ...(method === 'PUT' && { 'content-type': 'application/octet-stream', 'x-model': encodeURIComponent(JSON.stringify(info)) }) }, ...(method === 'PUT' && { body: Buffer.from('isi model') }) })
+  const gl = await login('sinta'), ad = await login('mira')
+  assert.equal((await kirim(gl)).status, 403)
+  assert.equal((await kirim(ad)).status, 200)
+  assert.deepEqual(app.core.get().detector.names, ['Kaca'])
+  assert.equal(await (await fetch(U + '/api/model', { headers: { cookie: gl } })).text(), 'isi model')
+  assert.equal((await fetch(U + '/api/model')).status, 401)
+  assert.equal((await kirim(ad, null, 'DELETE')).status, 200)
+  assert.equal(app.core.get().detector, null)
 })
 test('data Henkaten butuh kuncinya sendiri dan langsung dipakai', async () => {
   const kirim = (key, assignments) => call('POST', 'henkaten', { assignments }, null, { authorization: 'Bearer ' + key })

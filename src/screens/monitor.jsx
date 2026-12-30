@@ -142,7 +142,7 @@ export function Decisions({ cid, i }) {
     go(res === 'ng' ? `/siklus/${cur.c.id}` : '/keputusan')
   }
   return (
-    <Page icon="putus" title="Keputusan GL" sub={q.length ? `${q.length} langkah menunggu keputusan` : 'Semua sudah diputuskan'} right={<Select label="Job" value={job} onChange={(v) => { setJob(v); go('/keputusan') }} options={[['', 'Semua job'], ...jobOpts(s)]} />}>
+    <Page icon="putus" title="Keputusan" sub={q.length ? `${q.length} langkah menunggu keputusan` : 'Semua sudah diputuskan'} right={<Select label="Job" value={job} onChange={(v) => { setJob(v); go('/keputusan') }} options={[['', 'Semua job'], ...jobOpts(s)]} />}>
       <div className="qg"><div className="q">{q.map((x) => {
         const e = escalation(x.s.at, serverNow(), s.rules)
         return <a key={x.c.id + x.i} href={`#/keputusan/${x.c.id}/${x.i}`} aria-current={x === cur ? 'true' : undefined}><span className="kv"><b>Langkah {x.i + 1}, siklus {x.c.no}</b><span className="small muted">{jam(x.s.at)}</span></span>
@@ -177,8 +177,9 @@ export function History() {
   base.forEach((c) => n[cycleResult(c.steps)]++)
   const list = base.filter((c) => !f.res || cycleResult(c.steps) === f.res)
   const avg = base.length ? base.reduce((a, c) => a + c.dur, 0) / base.length : 0
-  const job = f.job && jobOf(f.job)
-  const note = (c) => c.steps.map((x, i) => (x.res === 'ok' ? '' : `Langkah ${i + 1}, ${needsDecision(x) ? 'menunggu keputusan GL' : x.decision.res === 'ng' ? (x.closed ? 'NG sudah ditutup' : 'NG belum ditutup') : 'diubah jadi OK oleh GL'}`)).filter(Boolean).join('. ') || '-'
+  // target berbeda per model, jadi hanya ditulis kalau semua siklus yang tampil targetnya sama
+  const goals = new Set(base.map((c) => dtk(c.steps.reduce((a, x) => a + x.target, 0)))), goal = goals.size === 1 && [...goals][0]
+  const note = (c) => c.steps.map((x, i) => (x.res === 'ok' ? '' : `Langkah ${i + 1}, ${needsDecision(x) ? 'menunggu keputusan' : x.decision.res === 'ng' ? (x.closed ? 'NG sudah ditutup' : 'NG belum ditutup') : 'diubah jadi OK oleh GL'}`)).filter(Boolean).join('. ') || '-'
   const pages = Math.max(1, Math.ceil(list.length / 10)), rows = list.slice(page * 10, page * 10 + 10)
   const excel = async () => {
     const H = ['Siklus', 'Tanggal', 'Jam', 'Job', 'Model', 'Operator', 'Waktu (dtk)', 'Hasil', 'Catatan'].map((value) => ({ value, fontWeight: 'bold' }))
@@ -189,7 +190,7 @@ export function History() {
   return (
     <Page icon="jam" title="Riwayat" sub="Semua siklus yang sudah selesai" right={<Btn onClick={excel} disabled={!list.length}>Unduh Excel</Btn>}>
       <div className="fields"><Select label="Job" value={f.job} onChange={up('job')} options={[['', 'Semua job'], ...jobOpts(s)]} /><Input label="Tanggal" type="date" value={f.day} onChange={up('day')} /><Select label="Operator" value={f.op} onChange={up('op')} options={[['', 'Semua operator'], ...s.operators.map((o) => [o.id, o.name])]} /><Select label="Hasil" value={f.res} onChange={up('res')} options={[['', 'Semua hasil'], ...Object.entries(RES)]} /></div>
-      <div className="sum">{[[base.length, 'siklus selesai', ''], [n.ok, base.length ? `OK, ${dtk((n.ok / base.length) * 100)}%` : 'OK', 'ok'], [n.cek, 'perlu dicek', 'cek'], [n.ng, 'NG', 'ng'], [`${dtk(avg)} dtk`, job ? `rata-rata, target ${dtk(job.steps.reduce((a, x) => a + x.target, 0))} dtk` : 'rata-rata', '']].map(([a, b, c]) => <Card key={b}><div className="big" style={c ? { color: `var(--${c})` } : null}>{a}</div><div className="muted">{b}</div></Card>)}</div>
+      <div className="sum">{[[base.length, 'siklus selesai', ''], [n.ok, base.length ? `OK, ${dtk((n.ok / base.length) * 100)}%` : 'OK', 'ok'], [n.cek, 'perlu dicek', 'cek'], [n.ng, 'NG', 'ng'], [`${dtk(avg)} dtk`, goal ? `rata-rata, target ${goal} dtk` : 'rata-rata', '']].map(([a, b, c]) => <Card key={b}><div className="big" style={c ? { color: `var(--${c})` } : null}>{a}</div><div className="muted">{b}</div></Card>)}</div>
       <Table empty="Tidak ada siklus untuk pilihan ini." cols={[{ t: 'Siklus' }, { t: 'Jam' }, { t: 'Model' }, { t: 'Operator' }, { t: 'Waktu (dtk)', num: 1 }, { t: 'Hasil' }, { t: 'Catatan' }, {}]} rows={rows.map((c) => { const r = cycleResult(c.steps); return { key: c.id, cells: [c.no, jam(c.end), c.model, opOf(c.operatorId)?.name || '-', dtk(c.dur), <Status k={r}>{RES[r]}</Status>, note(c), <button className="link" onClick={() => go('/siklus/' + c.id)}>Lihat detail</button>] } })} />
       <div className="row between"><span className="muted">Menampilkan {rows.length} dari {list.length} siklus</span><div className="row"><Btn disabled={!page} onClick={() => setPage(page - 1)}>Sebelumnya</Btn><Btn disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>Berikutnya</Btn></div></div>
     </Page>
@@ -207,7 +208,7 @@ export function CycleDetail({ id }) {
   return (
     <Page icon="jam" title={`Siklus ${c.no}`} sub={`${jobOf(c.jobId).name}, ${c.model}, ${opOf(c.operatorId)?.name || 'operator belum dikenal'}, ${tgl(c.end)} ${jam(c.end)}`} right={<><span className="btn"><Status k={r}>{RES[r]}{c.running ? ', masih berjalan' : ''}</Status></span><Btn onClick={() => go('/riwayat')}>Kembali ke riwayat</Btn></>}>
       <div className="gw"><div className="gap"><Clip key={i} s={s} c={c} st={st} i={i} /><StepBox key={c.id + i} s={s} c={c} st={st} i={i} /></div>
-        <Card title="Langkah"><Table cols={[{ t: 'Langkah' }, { t: 'Hasil' }, { t: 'Aktual / target', num: 1 }]} rows={[...c.steps.map((x, k) => ({ key: k, cells: [<button className="link" aria-pressed={k === i} style={k === i ? null : { textDecoration: 'none' }} onClick={() => setSel(k)}>{k + 1}. {x.name}</button>, <Status k={finalRes(x)}>{RES[finalRes(x)]}</Status>, <>{dtk(x.dur)} / {dtk(x.target)}{x.dur > x.target && <div className="small muted">lewat target</div>}</>] })), { key: 't', cells: ['Total siklus', <Status k={r}>{RES[r]}</Status>, `${dtk(c.dur)} / ${dtk(jobOf(c.jobId).steps.reduce((a, x) => a + x.target, 0))}`] }]} /></Card></div>
+        <Card title="Langkah"><Table cols={[{ t: 'Langkah' }, { t: 'Hasil' }, { t: 'Aktual / target', num: 1 }]} rows={[...c.steps.map((x, k) => ({ key: k, cells: [<button className="link" aria-pressed={k === i} style={k === i ? null : { textDecoration: 'none' }} onClick={() => setSel(k)}>{k + 1}. {x.name}</button>, <Status k={finalRes(x)}>{RES[finalRes(x)]}</Status>, <>{dtk(x.dur)} / {dtk(x.target)}{x.dur > x.target && <div className="small muted">lewat target</div>}</>] })), { key: 't', cells: ['Total siklus', <Status k={r}>{RES[r]}</Status>, `${dtk(c.dur)} / ${dtk(c.steps.reduce((a, x) => a + x.target, 0))}`] }]} /></Card></div>
     </Page>
   )
 }

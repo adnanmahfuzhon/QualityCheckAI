@@ -3,8 +3,9 @@ import { DatabaseSync } from 'node:sqlite'
 import { cycleResult } from '../src/logic.js'
 import { isOpenCycle } from '../src/core.js'
 
-export const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs']
-export const VALUES = ['rules', 'models', 'trial', 'remind', 'select', 'counter', 'henkaten', 'pending']
+export const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs', 'marks']
+export const EMPTY = Object.fromEntries(LISTS.map((k) => [k, []]))
+export const VALUES = ['rules', 'models', 'trial', 'remind', 'select', 'counter', 'henkaten', 'labels', 'detector', 'pending']
 export const idOf = (x) => x.id ?? x.jobId
 
 /** Beda dua keadaan data, dipakai untuk menyimpan dan untuk dikirim ke layar. */
@@ -16,7 +17,7 @@ export function diff(prev, next) {
     const ch = next[k].filter((x) => old.get(idOf(x)) !== x)
     if (ch.length) out[k] = ch
   }
-  for (const k of VALUES) if (prev[k] !== next[k]) out[k] = next[k]
+  for (const k of VALUES) if (prev[k] !== next[k] && next[k] !== undefined) out[k] = next[k]
   return out
 }
 

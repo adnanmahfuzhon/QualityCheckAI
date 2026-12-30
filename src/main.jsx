@@ -8,19 +8,20 @@ import { Icon, Btn, Select, Input, Modal } from './ui.jsx'
 import foto from './assets/login.jpg'
 import { go, toast, onToast } from './nav.js'
 import { Live, Cameras, Decisions, History, CycleDetail, Notifs } from './screens/monitor.jsx'
+import { Boxes } from './screens/label.jsx'
 import { Masters, Record, Annotate, Review, CameraPos, Operators, ModelAI, Users } from './screens/manage.jsx'
 
 const GROUPS = [
   ['Pemantauan', [['live', 'Live', 'live'], ['kamera', 'Semua kamera', 'grid']]],
-  ['Tindak lanjut', [['keputusan', 'Keputusan GL', 'putus'], ['notifikasi', 'Notifikasi', 'bel'], ['riwayat', 'Riwayat', 'jam']]],
-  ['Pengaturan AI', [['master', 'SOP dan master', 'list'], ['posisi', 'Posisi kamera', 'pin'], ['model', 'Model AI', 'cpu']]],
+  ['Tindak lanjut', [['keputusan', 'Keputusan', 'putus'], ['notifikasi', 'Notifikasi', 'bel'], ['riwayat', 'Riwayat', 'jam']]],
+  ['Pengaturan AI', [['master', 'Anotasi dan master', 'list'], ['posisi', 'Posisi kamera', 'pin'], ['model', 'Model AI', 'cpu']]],
   ['Data pengguna', [['operator', 'Operator', 'user'], ['pengguna', 'Pengguna', 'users']]],
 ]
 const NAV = GROUPS.flatMap((g) => g[1])
-const PARENT = { siklus: 'riwayat', rekam: 'master', anotasi: 'master', review: 'master' }
+const PARENT = { siklus: 'riwayat', rekam: 'master', anotasi: 'master', review: 'master', kotak: 'master' }
 const SCREENS = {
   live: (a) => <Live jobId={a} />, kamera: () => <Cameras />, keputusan: (a, b) => <Decisions key={a + b} cid={a} i={b} />, riwayat: () => <History />, siklus: (a) => <CycleDetail key={a} id={a} />, notifikasi: () => <Notifs />,
-  master: () => <Masters />, rekam: (a, b) => <Record key={a + b} jobId={a} model={b} />, anotasi: (a) => <Annotate id={a} />, review: (a) => <Review id={a} />, posisi: (a) => <CameraPos jobId={a} />, operator: () => <Operators />, model: () => <ModelAI />, pengguna: () => <Users />,
+  master: () => <Masters />, rekam: (a, b) => <Record key={a + b} jobId={a} model={b} />, anotasi: (a) => <Annotate id={a} />, review: (a) => <Review id={a} />, kotak: (a) => <Boxes key={a} id={a} />, posisi: (a) => <CameraPos jobId={a} />, operator: () => <Operators />, model: () => <ModelAI />, pengguna: () => <Users />,
 }
 const route = () => location.hash.replace(/^#\//, '').split('/').map((x) => { try { return decodeURIComponent(x) } catch { return x } })
 

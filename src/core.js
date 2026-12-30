@@ -1,7 +1,7 @@
 // Inti QualityCheckAI: data, siklus live, dan semua tindakan pengguna beserta hak aksesnya.
 // Dipakai server (server/index.js) dan versi pratinjau di browser (src/store.js).
-import { fakeObs } from './data.js'
-import { judgeStep, readiness, approveMaster, annotationIssues, needsDecision, isOpenNg, escalation, finalRes, can, HANDS, ROLES } from './logic.js'
+import { fakeObs, makeSegs, minSecOf, LABELS } from './data.js'
+import { judgeStep, readiness, approveMaster, annotationIssues, needsDecision, isOpenNg, escalation, finalRes, can, HANDS, ROLES, stepsOf } from './logic.js'
 
 const uid = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
 export const fail = (msg, code = 400) => { throw Object.assign(new Error(msg), { code }) }
@@ -46,7 +46,7 @@ export function compare(masters, cycles) {
  */
 export function createCore(initial, { onChange = () => {}, onLive = () => {}, simulate = false, keep = 1500 } = {}) {
   // data dari versi lama: peran Stasiun sudah tidak ada, dan Henkaten belum tercatat
-  let state = { ...initial, pending: {}, henkaten: initial.henkaten || { at: simulate ? Date.now() : null, changes: [] }, users: initial.users.map((u) => (u.role === 'Stasiun' ? { ...u, role: 'Pemantau' } : u)) }
+  let state = { ...initial, pending: {}, jobs: initial.jobs.map((j) => (Array.isArray(j.steps) ? { ...j, steps: Object.fromEntries(initial.models.map((m) => [m, j.steps])) } : j)), labels: initial.labels || LABELS, marks: initial.marks || [], detector: initial.detector || null, henkaten: initial.henkaten || { at: simulate ? Date.now() : null, changes: [] }, users: initial.users.map((u) => (u.role === 'Stasiun' ? { ...u, role: 'Pemantau' } : u)) }
   const live = {}
   const set = (fn) => { const prev = state; state = { ...state, ...fn(state) }; onChange(prev, state) }
   const jobOf = (id) => state.jobs.find((j) => j.id === id) || fail('Job tidak ditemukan.', 404)
@@ -65,7 +65,7 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     const no = (state.counter[jobId] || 0) + 1
     set((s) => ({ counter: { ...s.counter, [jobId]: no } }))
     const op = state.operators.find((o) => o.on && o.jobId === jobId)
-    return (live[jobId] = { jobId, model, no, id: `${jobId}-${no}`, operatorId: op?.id || null, start: at, segs: master.segs, names: jobOf(jobId).steps.map((s) => s.name), steps: [], log: [], masterId: master.id, i: 0, stepStart: at, stepDur: null, pause: at, conf: null, seen: Date.now() })
+    return (live[jobId] = { jobId, model, no, id: `${jobId}-${no}`, operatorId: op?.id || null, start: at, segs: master.segs, names: stepsOf(jobOf(jobId), model).map((s) => s.name), steps: [], log: [], masterId: master.id, i: 0, stepStart: at, stepDur: null, pause: at, conf: null, seen: Date.now() })
   }
   function beginStep(L, i, at, conf = null) {
     Object.assign(L, { i, stepStart: at, pause: 0, stepDur: null, conf })
@@ -225,7 +225,7 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
   }
   const upMaster = (id, p) => set((s) => ({ masters: s.masters.map((m) => (m.id === id ? { ...m, ...p } : m)) }))
   const upsert = (list, x) => (list.some((y) => y.id === x.id) ? list.map((y) => (y.id === x.id ? x : y)) : [...list, x])
-  const cleanStep = (x) => ({ name: text(x?.name, 'Nama langkah', 80), target: num(x.target, 'Target waktu', 0.5, 3600), hand: oneOf(x.hand, Object.keys(HANDS), 'Tangan') })
+  const cleanStep = (x) => ({ name: text(x?.name, 'Nama langkah', 160), target: num(x.target, 'Target waktu', 0.1, 3600), hand: oneOf(x.hand, Object.keys(HANDS), 'Tangan'), ...(x.variant && { variant: text(x.variant, 'Varian', 60) }), ...(x.eis && { eis: text(x.eis, 'Nomor EIS', 40) }) })
 
   // nama: [hak yang dibutuhkan, fungsi(user, isi)]
   const ACTIONS = {
@@ -240,12 +240,12 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     }],
     selectModel: ['anotasi', (u, { jobId, model }) => { jobOf(jobId); oneOf(model, state.models, 'Model kendaraan'); set((s) => ({ select: { ...s.select, [jobId]: model } })) }],
     newMaster: ['anotasi', (u, { jobId, model, dur }) => {
-      const job = jobOf(jobId), id = uid('m')
-      oneOf(model, state.models, 'Model kendaraan')
-      num(dur, 'Lama rekaman', job.steps.length * 0.5, 3600)
+      const id = uid('m'), steps = stepsOf(jobOf(jobId), oneOf(model, state.models, 'Model kendaraan'))
+      if (!steps.length) fail(`Belum ada urutan kerja untuk ${model}.`, 409)
+      num(dur, 'Lama rekaman', steps.length * 0.5, 3600)
       const r = state.cameras.find((c) => c.jobId === jobId)
       if (!r?.ref || !r.on) fail('Kamera belum siap untuk merekam.', 409)
-      const segs = job.steps.map((s) => ({ s: null, e: null, hand: s.hand, minSec: state.rules.minSec, target: s.target, area: null }))
+      const segs = steps.map((s) => ({ s: null, e: null, hand: s.hand, minSec: minSecOf(s, state.rules.minSec), target: s.target, area: null }))
       set((s) => ({ masters: [...s.masters, { id, jobId, model, status: 'draft', dur, by: u.name, at: Date.now(), segs, note: '' }] }))
       return id
     }],
@@ -260,8 +260,41 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
       if (patch.area) p.area = Object.fromEntries(['x', 'y', 'w', 'h'].map((a) => [a, num(patch.area[a], 'Area kerja', 0, 1)]))
       upMaster(id, { segs: m.segs.map((g, n) => (n === k ? { ...g, ...p } : g)) })
     }],
+    // Kotak pada satu gambar video, untuk data latih YOLO. Tidak mengubah penilaian, jadi boleh dilengkapi kapan saja.
+    saveBoxes: ['anotasi', (u, { id, t, boxes }) => {
+      const m = state.masters.find((x) => x.id === id) || fail('Master tidak ditemukan.', 404)
+      const at = Math.round(num(t, 'Waktu', 0, m.dur) * 10) / 10, key = `${id}@${at}`
+      if (!Array.isArray(boxes) || boxes.length > 100) fail('Maksimal 100 kotak per gambar.')
+      const ids = state.labels.map((l) => l.id), v = (n) => Math.round(num(n, 'Kotak', 0, 1) * 1e4) / 1e4
+      const clean = boxes.map((b) => {
+        const o = { label: oneOf(b?.label, ids, 'Label'), x: v(b.x), y: v(b.y), w: v(b.w), h: v(b.h) }
+        if (o.w < 0.004 || o.h < 0.004 || o.x + o.w > 1.001 || o.y + o.h > 1.001) fail('Ukuran kotak salah.')
+        return b.draft ? { ...o, draft: true, score: num(b.score ?? 0, 'Keyakinan', 0, 1) } : o
+      })
+      if (!state.marks.some((x) => x.id === key) && state.marks.filter((x) => x.masterId === id && x.boxes.length).length >= 600) fail('Maksimal 600 gambar per rekaman.')
+      set((s) => ({ marks: upsert(s.marks, { id: key, masterId: id, t: at, by: u.name, at: Date.now(), boxes: clean }) }))
+    }],
+    addLabel: ['anotasi', (u, { name }) => {
+      const n = text(name, 'Nama label', 40)
+      if (state.labels.some((l) => l.name.toLowerCase() === n.toLowerCase())) fail('Label ini sudah ada.', 409)
+      if (state.labels.length >= 80) fail('Maksimal 80 label.')
+      const id = uid('l')
+      set((s) => ({ labels: [...s.labels, { id, name: n }] }))
+      return id
+    }],
+    renameLabel: ['anotasi', (u, { id, name }) => {
+      const n = text(name, 'Nama label', 40)
+      if (!state.labels.some((l) => l.id === id)) fail('Label tidak ditemukan.', 404)
+      if (state.labels.some((l) => l.id !== id && l.name.toLowerCase() === n.toLowerCase())) fail('Label ini sudah ada.', 409)
+      set((s) => ({ labels: s.labels.map((l) => (l.id === id ? { ...l, name: n } : l)) }))
+    }],
+    removeLabel: ['anotasi', (u, { id }) => {
+      if (state.marks.some((m) => m.boxes.some((b) => b.label === id))) fail('Label ini masih dipakai di anotasi.', 409)
+      if (state.labels.length < 2) fail('Harus ada minimal satu label.')
+      set((s) => ({ labels: s.labels.filter((l) => l.id !== id) }))
+    }],
     sendMaster: ['anotasi', (u, { id }) => {
-      const m = masterOf(id, 'draft', 'Anotasi ini sudah dikirim.'), bad = annotationIssues(m.segs, jobOf(m.jobId).steps)
+      const m = masterOf(id, 'draft', 'Anotasi ini sudah dikirim.'), bad = annotationIssues(m.segs, stepsOf(jobOf(m.jobId), m.model))
       if (bad.length) fail(bad[0] + '.')
       upMaster(id, { status: 'review', note: '', at: Date.now(), by: u.name })
       set((s) => ({ notifs: addNotif(s, { kind: 'cek', title: `Master ${mName(m)} menunggu persetujuan`, text: `Dibuat oleh ${u.name}.`, to: `/review/${id}` }) }))
@@ -275,12 +308,18 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
       upMaster(id, { status: 'draft', note: t })
       set((s) => ({ notifs: addNotif(s, { kind: 'ng', title: `Master ${mName(m)} dikembalikan`, text: t, to: `/anotasi/${id}` }) }))
     }],
-    saveSteps: ['anotasi', (u, { jobId, steps }) => {
-      jobOf(jobId)
-      if (state.masters.some((m) => m.jobId === jobId)) fail('Langkah dikunci karena sudah dipakai rekaman master.', 409)
-      if (!Array.isArray(steps) || !steps.length || steps.length > 50) fail('Isi 1 sampai 50 langkah.')
-      const l = steps.map(cleanStep)
-      set((s) => ({ jobs: s.jobs.map((j) => (j.id === jobId ? { ...j, steps: l } : j)) }))
+    // Urutan kerja per model kendaraan. replace: master lama tidak cocok lagi, jadi diarsipkan dan harus direkam ulang.
+    saveSteps: ['anotasi', (u, { jobId, model, steps, name, replace }) => {
+      const job = jobOf(jobId), same = (m) => m.jobId === jobId && m.model === model && m.status !== 'archived'
+      oneOf(model, state.models, 'Model kendaraan')
+      if (!replace && state.masters.some(same)) fail('Langkah dikunci karena sudah dipakai rekaman master.', 409)
+      if (!Array.isArray(steps) || !steps.length || steps.length > 100) fail('Isi 1 sampai 100 langkah.')
+      const l = steps.map(cleanStep), n = name ? text(name, 'Nama job', 80) : job.name, now = Date.now(), old = stepsOf(job, model)
+      // mode contoh memakai master tiruan supaya urutan barunya langsung terlihat di Live
+      const dur = +l.reduce((a, x) => a + x.target, 0).toFixed(1)
+      const demo = simulate && replace ? [{ id: uid('m'), jobId, model, status: 'approved', dur, by: 'Data contoh', at: now, approvedBy: 'Data contoh', approvedAt: now, segs: makeSegs(l, dur), note: '' }] : []
+      set((s) => ({ jobs: s.jobs.map((j) => (j.id === jobId ? { ...j, name: n, steps: { ...j.steps, [model]: l } } : j)), masters: [...s.masters.map((m) => (same(m) ? { ...m, status: 'archived', archivedAt: now, steps: old } : m)), ...demo] }))
+      if (live[jobId]?.model === model) drop(jobId)
     }],
     setCamera: ['atur', (u, { jobId, url, area, ref, on }) => {
       jobOf(jobId)
@@ -326,5 +365,5 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     return a[1](user, args && typeof args === 'object' ? args : {})
   }
 
-  return { get: () => state, live, act, advance, ingest, assign, checkReminders, upMaster, touchUser: (id) => set((s) => ({ users: s.users.map((u) => (u.id === id ? { ...u, last: Date.now() } : u)) })), reset(s) { for (const k in live) delete live[k]; state = { ...s, pending: {} } } }
+  return { get: () => state, live, act, advance, ingest, assign, checkReminders, upMaster, touchUser: (id) => set((s) => ({ users: s.users.map((u) => (u.id === id ? { ...u, last: Date.now() } : u)) })), reset(s) { for (const k in live) delete live[k]; state = { ...s, pending: {} } }, setDetector: (d) => set(() => ({ detector: d })) }
 }
