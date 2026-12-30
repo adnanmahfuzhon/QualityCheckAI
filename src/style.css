@@ -127,3 +127,4 @@ td .link{white-space:nowrap}
 @media(max-width:900px){.app{align-content:start}}
 @media(min-width:1000px){.kinds{grid-template-columns:repeat(5,minmax(0,1fr))}.fix .qg{grid-template-columns:clamp(240px,27vw,340px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.fix .q{min-height:0}}
 @media(min-width:1000px) and (max-width:1180px){.kind{padding:8px 10px}.kind .kv{gap:8px;font-size:14px;line-height:1.2}.judge .btn{padding-inline:14px}}
+@media(min-width:1000px) and (max-width:1420px){th,td{padding-inline:10px}}
