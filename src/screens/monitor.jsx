@@ -27,7 +27,7 @@ export function Live({ jobId }) {
         <div className="pm"><Select label="Model kendaraan" value={model} disabled={!can(user, 'anotasi')} onChange={async (v) => { if (await selectModel(id, v)) toast('Dipakai mulai siklus berikutnya') }} options={s.models} /></div>
       </div>
       {L && <div className="row" style={{ gap: 20 }}>
-        <span className="row" style={{ gap: 8 }}><Icon n="user" />{opOf(L.operatorId)?.name || 'Operator belum memindai QR'}</span>
+        <span className="row" style={{ gap: 8 }}><Icon n="user" />{opOf(L.operatorId)?.name || 'Belum ada operator di Henkaten'}</span>
         <span className="row" style={{ gap: 8 }}><Icon n="jam" /><span>{L.model}, siklus ke-{L.no}<span className="mulai">, mulai {jamDtk(L.start)}</span></span></span>
         <span className="live">LIVE</span></div>}
     </div>

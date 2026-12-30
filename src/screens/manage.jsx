@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import QRCode from 'qrcode'
-import { useStore, useTick, useCycles, useCompare, useSession, LOCAL, jobOf, me, newMaster, saveSeg, sendMaster, approve, giveBack, setCamera, saveSteps, scan, saveOperator, saveUser, saveRules, setTrial, putVideo, getVideo, resetData } from '../store.js'
+import { useStore, useTick, useCycles, useCompare, useSession, LOCAL, jobOf, me, newMaster, saveSeg, sendMaster, approve, giveBack, setCamera, saveSteps, demoSwap, saveUser, saveRules, setTrial, putVideo, getVideo, resetData } from '../store.js'
 import { can, readiness, annotationIssues, activeMaster, HANDS, RIGHTS, ROLES, dtk } from '../logic.js'
 import { Page, Card, Icon, Btn, Status, Select, Input, Camera, Table, Modal, jam, tgl } from '../ui.jsx'
 import { go, toast } from '../nav.js'
@@ -200,29 +199,23 @@ function CameraForm({ s, id }) {
   )
 }
 
+/** Hanya dibaca. Nama operator dan pergantiannya diatur di Henkaten Board. */
 export function Operators() {
-  const s = useStore()
-  const [q, setQ] = useState(''), [shift, setShift] = useState(''), [ed, setEd] = useState(null), [qr, setQr] = useState(false)
-  const ok = can(me(s), 'atur')
-  const list = s.operators.filter((o) => (o.name + o.nik).toLowerCase().includes(q.toLowerCase()) && (!shift || o.shift === shift))
-  const today = useCycles({ from: new Date().setHours(0, 0, 0, 0) }), n = (o) => today.filter((c) => c.operatorId === o.id).length
-  const mayScan = can(me(s), 'pindai')
+  const s = useStore(), { demo } = useSession()
+  const today = useCycles({ from: new Date().setHours(0, 0, 0, 0) }), h = s.henkaten, time = (t) => `${tgl(t)} ${jam(t)}`
+  const may = demo && can(me(s), 'anotasi')
   return (
-    <Page icon="user" title="Operator" sub="Operator memindai kode QR saat mulai bekerja" right={<>{mayScan && <Btn icon="qr" onClick={() => go('/pindai')}>Scan QR</Btn>}<Btn onClick={() => setQr(true)}>Cetak kode QR</Btn>{ok && <Btn kind="main" onClick={() => setEd({ name: '', nik: '', shift: 'Pagi', jobId: 'panoramic' })}>Tambah operator</Btn>}</>}>
-      <div className="fields"><Input label="Cari operator" value={q} onChange={setQ} placeholder="Ketik nama atau nomor induk" /><Select label="Shift" value={shift} onChange={setShift} options={[['', 'Semua shift'], 'Pagi', 'Malam']} /></div>
-      <Table empty="Operator tidak ditemukan." cols={[{ t: 'Nama' }, { t: 'Nomor induk' }, { t: 'Shift' }, { t: 'Job hari ini' }, { t: 'Siklus', num: 1 }, { t: 'Sedang bekerja' }, {}]} rows={list.map((o) => ({ key: o.id, cells: [o.name, o.nik, o.shift, jobOf(o.jobId).name, n(o), <Status k={o.on ? 'run' : 'off'}>{o.on ? 'Bekerja' : 'Belum mulai'}</Status>, <span className="row">{mayScan && <button className="link" onClick={async () => { const r = await scan({ operatorId: o.id }); if (r) toast(r.on ? `${o.name} mulai, berlaku di siklus berikutnya` : `${o.name} selesai bekerja`) }}>{o.on ? 'Selesai kerja' : 'Mulai kerja'}</button>}{ok && <button className="link" onClick={() => setEd(o)}>Ubah</button>}</span>] }))} />
-      {ed && <OpForm s={s} o={ed} onClose={() => setEd(null)} />}{qr && <QrSheet list={list} onClose={() => setQr(false)} />}
+    <Page icon="user" title="Operator" sub="Siapa yang sedang bekerja di tiap job, menurut Henkaten Board">
+      <Card className={h.at ? '' : 'warn'}><div className="pad"><Status k={h.at ? (demo ? 'run' : 'ok') : 'cek'}>{!h.at ? 'Belum ada data dari Henkaten Board' : demo ? 'Memakai data contoh Henkaten Board' : 'Data dari Henkaten Board'}</Status>
+        <p className="muted">{h.at ? `Terakhir diterima ${time(h.at)}. ` : ''}Pergantian operator dicatat di Henkaten Board dan berlaku di sini mulai siklus berikutnya.</p></div></Card>
+      <Table cols={[{ t: 'Job' }, { t: 'Operator' }, { t: 'Nomor induk' }, { t: 'Shift' }, { t: 'Bekerja sejak' }, { t: 'Siklus hari ini', num: 1 }, ...(may ? [{}] : [])]} rows={s.jobs.map((j) => {
+        const o = s.operators.find((x) => x.on && x.jobId === j.id), next = s.operators.some((x) => !x.on && x.jobId === j.id)
+        return { key: j.id, cells: [j.name, o ? o.name : <span className="muted">Belum ada operator</span>, o?.nik || '-', o?.shift || '-', o?.since ? time(o.since) : '-', o ? today.filter((c) => c.operatorId === o.id && c.jobId === j.id).length : '-', ...(may ? [next && <button className="link" onClick={async () => { const n = await demoSwap(j.id); if (n) toast(`${n} bekerja mulai siklus berikutnya`) }}>Coba pergantian</button>] : [])] }
+      })} />
+      <h2>Riwayat pergantian</h2>
+      <Table empty="Belum ada pergantian operator." cols={[{ t: 'Waktu' }, { t: 'Job' }, { t: 'Sebelumnya' }, { t: 'Pengganti' }]} rows={h.changes.map((c) => ({ key: c.id, cells: [time(c.at), jobOf(c.jobId)?.name || '-', c.from || '-', c.to || 'Tidak ada operator'] }))} />
     </Page>
   )
-}
-function OpForm({ s, o, onClose }) {
-  const [f, setF] = useState(o), up = (k) => (v) => setF({ ...f, [k]: v }), dup = s.operators.some((x) => x.nik === f.nik.trim() && x.id !== o.id)
-  return <Modal title={o.id ? 'Ubah operator' : 'Tambah operator'} onClose={onClose}><form onSubmit={async (e) => { e.preventDefault(); if (!dup && await saveOperator(f)) { toast('Operator disimpan'); onClose() } }}><Input label="Nama" value={f.name} onChange={up('name')} required /><Input label="Nomor induk" value={f.nik} onChange={up('nik')} required />{dup && <p className="err" role="alert">Nomor induk ini sudah dipakai.</p>}<Select label="Shift" value={f.shift} onChange={up('shift')} options={['Pagi', 'Malam']} /><Select label="Job" value={f.jobId} onChange={up('jobId')} options={jobOpts(s)} /><button className="btn b-main">Simpan</button></form></Modal>
-}
-function QrSheet({ list, onClose }) {
-  const [u, setU] = useState({})
-  useEffect(() => { Promise.all(list.map(async (o) => [o.id, await QRCode.toDataURL('QCAI:' + o.nik, { margin: 1, width: 300 })])).then((x) => setU(Object.fromEntries(x))) }, [])
-  return <Modal wide title="Kode QR operator" onClose={onClose}><div className="qr">{list.map((o) => <div key={o.id}>{u[o.id] && <img src={u[o.id]} alt={`Kode QR ${o.name}`} />}{o.name}<br />{o.nik}</div>)}</div><div className="row" style={{ marginTop: 18 }}><Btn kind="main" onClick={() => window.print()}>Cetak</Btn></div></Modal>
 }
 
 export function ModelAI() {

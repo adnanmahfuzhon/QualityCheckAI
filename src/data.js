@@ -116,10 +116,12 @@ export function seed(now = Date.now()) {
     ],
     cycles,
     trial: { 'belakang|Fortuner': 'dipakai' },
+    // contoh isi Henkaten Board, diganti data asli setelah tersambung
+    henkaten: { at: now - 3 * 3600000, changes: [{ id: 'g1', at: now - 3 * 3600000, jobId: 'panoramic', from: 'Fajar Nugraha', to: 'Raka Wijaya' }, { id: 'g2', at: now - 3 * 3600000, jobId: 'depan', from: 'Bagas Hidayat', to: 'Dimas Prakoso' }] },
     operators: [
-      { id: 'o1', nik: '100234', name: 'Raka Wijaya', shift: 'Pagi', jobId: 'panoramic', on: true },
-      { id: 'o2', nik: '100241', name: 'Dimas Prakoso', shift: 'Pagi', jobId: 'depan', on: true },
-      { id: 'o3', nik: '100252', name: 'Yoga Saputra', shift: 'Pagi', jobId: 'belakang', on: true },
+      { id: 'o1', nik: '100234', name: 'Raka Wijaya', shift: 'Pagi', jobId: 'panoramic', on: true, since: now - 3 * 3600000 },
+      { id: 'o2', nik: '100241', name: 'Dimas Prakoso', shift: 'Pagi', jobId: 'depan', on: true, since: now - 3 * 3600000 },
+      { id: 'o3', nik: '100252', name: 'Yoga Saputra', shift: 'Pagi', jobId: 'belakang', on: true, since: now - 3 * 3600000 },
       { id: 'o4', nik: '100260', name: 'Fajar Nugraha', shift: 'Malam', jobId: 'panoramic', on: false },
       { id: 'o5', nik: '100267', name: 'Bagas Hidayat', shift: 'Malam', jobId: 'depan', on: false },
     ],
@@ -129,7 +131,6 @@ export function seed(now = Date.now()) {
       { id: 'u3', username: 'mira', name: 'Mira Anggraini', role: 'Admin', area: 'Semua area', last: now - D },
       { id: 'u4', username: 'arif', name: 'Arif Setiawan', role: 'GL', area: 'Trim 1', last: now - D },
       { id: 'u5', username: 'lina', name: 'Lina Permata', role: 'Pemantau', area: 'Semua area', last: now - 2 * D },
-      { id: 'u6', username: 'stasiun1', name: 'Tablet Trim 2', role: 'Stasiun', area: 'Trim 2', last: null },
     ],
     notifs: [
       ...queue.map(({ c, s, i }) => ({ id: `n-${c.id}-${i}`, kind: s.res, title: `Langkah ${i + 1} siklus ${c.no} ${s.res === 'ng' ? 'dinilai NG' : 'perlu dicek'}`, text: `${job(c.jobId).name}. ${s.reason}`, at: c.end, to: `/keputusan/${c.id}/${i}`, read: false })),
@@ -146,6 +147,6 @@ export function seed(now = Date.now()) {
 
 /** Isi awal server tanpa data contoh: job dan aturan ada, sisanya diisi lewat aplikasi. */
 export const emptySeed = () => ({
-  v: 1, rules: DEFAULT_RULES, jobs: JOBS, models: MODELS, cameras: [], masters: [], cycles: [], trial: {}, operators: [], users: [], notifs: [], remind: {}, counter: {},
+  v: 1, rules: DEFAULT_RULES, jobs: JOBS, models: MODELS, cameras: [], masters: [], cycles: [], trial: {}, operators: [], henkaten: { at: null, changes: [] }, users: [], notifs: [], remind: {}, counter: {},
   select: Object.fromEntries(JOBS.map((j) => [j.id, MODELS[0]])),
 })

@@ -6,9 +6,9 @@ Job uji coba pertama: pemasangan kaca panoramic di mobil.
 
 ## Status versi ini
 
-**Sudah bekerja:** server dan database, login dengan kata sandi, hak akses per peran yang dijaga server, pemantauan live yang sama di semua layar, rekam dan simpan video master, anotasi, persetujuan master, keputusan GL, penutupan NG, pengingat GL dan SH, scan QR operator, riwayat, dan unduh Excel.
+**Sudah bekerja:** server dan database, login dengan kata sandi, hak akses per peran yang dijaga server, pemantauan live yang sama di semua layar, rekam dan simpan video master, anotasi, persetujuan master, keputusan GL, penutupan NG, pengingat GL dan SH, operator mengikuti data Henkaten Board, riwayat, dan unduh Excel.
 
-**Belum ada:** sambungan kamera RTSP, program AI yang membaca gambar, klip video per langkah, jadwal produksi, deteksi kamera bergeser, dan pengiriman ke SW Observation. Gambar di layar live masih gambar contoh.
+**Belum ada:** sambungan ke Henkaten Board yang asli, sambungan kamera RTSP, program AI yang membaca gambar, klip video per langkah, jadwal produksi, deteksi kamera bergeser, dan pengiriman ke SW Observation. Gambar di layar live masih gambar contoh.
 
 ## Menjalankan
 
@@ -32,9 +32,10 @@ npm start        # hanya ada pengguna "admin", kata sandinya wajib diganti saat 
 | `DATA_DIR` | Folder database dan video, bawaan `data/`. Folder ini yang perlu dicadangkan. |
 | `INITIAL_PASSWORD` | Kata sandi awal. Kalau kosong, dibuat acak. |
 | `AI_KEY` | Kunci untuk program AI. Kalau kosong, pintu AI tertutup. |
+| `HENKATEN_KEY` | Kunci untuk kiriman data Henkaten Board. Kalau kosong, pintunya tertutup. |
 | `HTTPS=1` | Pakai kalau server ada di belakang alamat https |
 
-Browser hanya membuka kamera (rekam master dan scan QR) lewat `https` atau `localhost`. Jangan simpan kata sandi, kunci, nama asli, atau video pabrik di repo ini.
+Browser hanya membuka kamera (rekam master) lewat `https` atau `localhost`. Jangan simpan kata sandi, kunci, nama asli, atau video pabrik di repo ini.
 
 Pengembangan: jalankan `npm run server` dan `npm run dev` di dua terminal. `npm test` menguji aturan, inti, dan server.
 
@@ -62,6 +63,16 @@ Program AI berdiri sendiri, jadi modelnya bisa diganti tanpa mengubah aplikasi. 
 
 Jawaban `start` berisi area kerja dan aturan tiap langkah dari master. `obs` adalah detik tangan berada di area kerja dan detik tangan tidak terlihat. Langkah yang dilompati dinilai NG. Siklus tanpa kabar selama 5 menit dibuang.
 
+## Menyambungkan Henkaten Board
+
+Nama operator tidak diisi di aplikasi ini. Henkaten Board, atau program kecil yang membacanya, mengirim penugasan ke `POST /api/henkaten` dengan header `Authorization: Bearer <HENKATEN_KEY>` setiap ada pergantian.
+
+```json
+{"assignments":[{"jobId":"panoramic","nik":"100260","name":"Fajar Nugraha","shift":"Malam"},{"jobId":"depan","nik":null}]}
+```
+
+`nik` kosong berarti tidak ada operator. Job yang tidak disebut tidak berubah. Bentuk ini usulan, dan bisa disesuaikan setelah format data Henkaten diketahui.
+
 ## Aturan bisnis
 
 Semua aturan ada di `src/logic.js` dan diuji di `test/`.
@@ -77,4 +88,4 @@ Semua aturan ada di `src/logic.js` dan diuji di `test/`.
 | Lewat target waktu | Dicatat, bukan NG. |
 | Model kendaraan | Selama uji coba dipilih manual. Model tanpa master tidak dinilai. |
 | Koreksi GL | Menambah data latih, tidak mengubah master. |
-| Peran Stasiun | Untuk tablet di area kerja. Hanya bisa melihat live dan memindai QR. |
+| Operator | Mengikuti Henkaten Board. Pergantian berlaku mulai siklus berikutnya. |

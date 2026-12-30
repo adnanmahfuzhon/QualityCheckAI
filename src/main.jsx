@@ -9,11 +9,9 @@ import foto from './assets/login.jpg'
 import { go, toast, onToast } from './nav.js'
 import { Live, Cameras, Decisions, History, CycleDetail, Notifs } from './screens/monitor.jsx'
 import { Masters, Record, Annotate, Review, CameraPos, Operators, ModelAI, Users } from './screens/manage.jsx'
-import { Scan } from './screens/scan.jsx'
-import { can } from './logic.js'
 
 const GROUPS = [
-  ['Pemantauan', [['live', 'Live', 'live'], ['kamera', 'Semua kamera', 'grid'], ['pindai', 'Scan QR', 'qr']]],
+  ['Pemantauan', [['live', 'Live', 'live'], ['kamera', 'Semua kamera', 'grid']]],
   ['Tindak lanjut', [['keputusan', 'Keputusan GL', 'putus'], ['notifikasi', 'Notifikasi', 'bel'], ['riwayat', 'Riwayat', 'jam']]],
   ['Pengaturan AI', [['master', 'SOP dan master', 'list'], ['posisi', 'Posisi kamera', 'pin'], ['model', 'Model AI', 'cpu']]],
   ['Data pengguna', [['operator', 'Operator', 'user'], ['pengguna', 'Pengguna', 'users']]],
@@ -22,7 +20,7 @@ const NAV = GROUPS.flatMap((g) => g[1])
 const PARENT = { siklus: 'riwayat', rekam: 'master', anotasi: 'master', review: 'master' }
 const SCREENS = {
   live: (a) => <Live jobId={a} />, kamera: () => <Cameras />, keputusan: (a, b) => <Decisions key={a + b} cid={a} i={b} />, riwayat: () => <History />, siklus: (a) => <CycleDetail key={a} id={a} />, notifikasi: () => <Notifs />,
-  master: () => <Masters />, rekam: (a, b) => <Record key={a + b} jobId={a} model={b} />, anotasi: (a) => <Annotate id={a} />, review: (a) => <Review id={a} />, posisi: (a) => <CameraPos jobId={a} />, operator: () => <Operators />, pindai: (a) => <Scan key={a} jobId={a} />, model: () => <ModelAI />, pengguna: () => <Users />,
+  master: () => <Masters />, rekam: (a, b) => <Record key={a + b} jobId={a} model={b} />, anotasi: (a) => <Annotate id={a} />, review: (a) => <Review id={a} />, posisi: (a) => <CameraPos jobId={a} />, operator: () => <Operators />, model: () => <ModelAI />, pengguna: () => <Users />,
 }
 const route = () => location.hash.replace(/^#\//, '').split('/').map((x) => { try { return decodeURIComponent(x) } catch { return x } })
 
@@ -71,17 +69,14 @@ function App() {
   const note = msg && <div className="toast" role="status">{msg}</div>
   if (!LOCAL && ses.user?.mustChange) return <><FirstPassword />{note}</>
   if (!user) return ses.ready && !ses.user ? <><Login />{note}</> : <p className="muted" style={{ padding: 24 }} role="status">{ses.online ? 'Memuat data...' : 'Server tidak bisa dihubungi. Mencoba lagi...'}</p>
-  // tablet di area kerja hanya memakai live dan scan
-  const menu = NAV.filter(([k]) => (user.role === 'Stasiun' ? ['pindai', 'live'].includes(k) : k !== 'pindai' || can(user, 'pindai')))
-  const allowed = SCREENS[r[0]] && menu.some(([k]) => k === (PARENT[r[0]] || r[0]))
-  const page = allowed ? r[0] : user.role === 'Stasiun' ? 'pindai' : 'live', act = PARENT[page] || page, label = NAV.find((n) => n[0] === act)[1]
+  const page = SCREENS[r[0]] ? r[0] : 'live', act = PARENT[page] || page, label = NAV.find((n) => n[0] === act)[1]
   const badge = { keputusan: queueOf(s).length, notifikasi: s.notifs.filter((n) => !n.read).length }
   const on = s.cameras.filter((c) => c.on).length, off = s.cameras.length - on
   return (
     <div className="app" onClick={(e) => open && !e.target.closest('.side,.top') && setOpen(false)}>
       <div className="top"><button className="ib" onClick={() => setOpen(!open)} aria-label="Menu" aria-expanded={open}><Icon n="menu" /></button>{label}</div>
       <nav className={`side ${open ? 'open' : ''}`} aria-label="Menu utama"><div className="brand"><span><Icon n="scan" s={24} /></span>QualityCheckAI</div>
-        {GROUPS.map(([name, items]) => [name, items.filter((x) => menu.includes(x))]).filter(([, l]) => l.length).map(([name, l]) => <div key={name} className="grp" role="group" aria-label={name}><p aria-hidden="true">{name}</p>{l.map(([k, t, i]) => <a key={k} href={`#/${k}`} aria-current={k === act ? 'page' : undefined}><Icon n={i} s={20} />{t}{badge[k] > 0 && <em>{badge[k]}</em>}</a>)}</div>)}
+        {GROUPS.map(([name, l]) => <div key={name} className="grp" role="group" aria-label={name}><p aria-hidden="true">{name}</p>{l.map(([k, t, i]) => <a key={k} href={`#/${k}`} aria-current={k === act ? 'page' : undefined}><Icon n={i} s={20} />{t}{badge[k] > 0 && <em>{badge[k]}</em>}</a>)}</div>)}
         <div className="sys"><div><span className="dot" style={{ background: `var(--${off ? 'cek' : 'ok'})` }} /><b>{on} dari {s.cameras.length} kamera</b><br /><span className="muted">{off ? `${off} kamera mati` : 'Semua menyala'}</span></div><div className="muted">{user.name}, {user.role}<br /><button onClick={logout}>Keluar</button>{!LOCAL && <><br /><button onClick={() => setPw(true)}>Ganti kata sandi</button></>}</div></div></nav>
       <main>{!ses.online && <div className="card bad" role="alert"><div className="pad"><b>Sambungan ke server terputus</b><p className="muted">Gambar dan data di layar ini tidak bergerak. Sedang mencoba menyambung lagi.</p></div></div>}{SCREENS[page](r[1], r[2])}</main>
       {note}{pw && <PasswordModal onClose={() => setPw(false)} />}

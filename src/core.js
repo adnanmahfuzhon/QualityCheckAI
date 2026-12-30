@@ -45,7 +45,8 @@ export function compare(masters, cycles) {
  * simulate: siklus live dibuat sendiri. Kalau false, siklus hanya datang dari ingest().
  */
 export function createCore(initial, { onChange = () => {}, onLive = () => {}, simulate = false, keep = 1500 } = {}) {
-  let state = { ...initial, pending: {} }
+  // data dari versi lama: peran Stasiun sudah tidak ada, dan Henkaten belum tercatat
+  let state = { ...initial, pending: {}, henkaten: initial.henkaten || { at: simulate ? Date.now() : null, changes: [] }, users: initial.users.map((u) => (u.role === 'Stasiun' ? { ...u, role: 'Pemantau' } : u)) }
   const live = {}
   const set = (fn) => { const prev = state; state = { ...state, ...fn(state) }; onChange(prev, state) }
   const jobOf = (id) => state.jobs.find((j) => j.id === id) || fail('Job tidak ditemukan.', 404)
@@ -159,6 +160,35 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     return { ok: true, results: L.steps.map((x) => x.res) }
   }
 
+  /**
+   * Penugasan operator dari Henkaten Board, satu baris per job: { jobId, nik, name, shift? }. nik kosong berarti tidak ada operator.
+   * Job yang tidak disebut tidak berubah. Siklus yang sedang berjalan tetap atas nama operator yang memulainya.
+   */
+  function assign(rows) {
+    if (!Array.isArray(rows) || !rows.length || rows.length > 500) fail('Kirim 1 sampai 500 baris penugasan.')
+    const list = rows.map((r) => {
+      const jobId = jobOf(r?.jobId).id
+      if (r.nik == null || r.nik === '') return { jobId, nik: null }
+      return { jobId, nik: text(String(r.nik), 'Nomor induk', 30), name: text(r.name, 'Nama operator', 80), shift: r.shift ? text(r.shift, 'Shift', 30) : null }
+    })
+    if (new Set(list.map((r) => r.jobId)).size < list.length) fail('Satu job hanya boleh satu kali dalam satu kiriman.')
+    const niks = list.filter((r) => r.nik).map((r) => r.nik)
+    if (new Set(niks).size < niks.length) fail('Satu operator tidak bisa berada di dua job.')
+    const at = Date.now(), jobs = new Set(list.map((r) => r.jobId)), byNik = new Map(list.filter((r) => r.nik).map((r) => [r.nik, r]))
+    const old = state.operators, next = old.map((o) => {
+      const r = byNik.get(o.nik)
+      if (!r) return o.on && jobs.has(o.jobId) ? { ...o, on: false } : o
+      byNik.delete(o.nik)
+      const same = o.on && o.jobId === r.jobId, shift = r.shift || o.shift
+      return same && o.name === r.name && o.shift === shift ? o : { ...o, name: r.name, shift, jobId: r.jobId, on: true, since: same ? o.since : at }
+    })
+    for (const r of byNik.values()) next.push({ id: uid('o'), nik: r.nik, name: r.name, shift: r.shift || '-', jobId: r.jobId, on: true, since: at })
+    const on = (l, id) => l.find((o) => o.on && o.jobId === id)
+    const changes = state.jobs.map((j) => [j.id, on(old, j.id), on(next, j.id)]).filter(([, a, b]) => a?.id !== b?.id).map(([jobId, a, b]) => ({ id: uid('g'), at, jobId, from: a?.name || null, to: b?.name || null }))
+    set((s) => ({ operators: next, henkaten: { at, changes: [...changes, ...s.henkaten.changes].slice(0, 50) } }))
+    return { ok: true, changed: changes.length }
+  }
+
   function checkReminders(now = Date.now()) {
     const add = [], remind = { ...state.remind }
     for (const q of queueOf(state)) {
@@ -261,21 +291,12 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
       setCam(jobId, p)
       if (area?.trim()) { const a = text(area, 'Area', 60); set((s) => ({ jobs: s.jobs.map((j) => (j.id === jobId ? { ...j, area: a } : j)) })) }
     }],
-    scan: ['pindai', (u, { code, jobId, operatorId }) => {
-      const nik = typeof code === 'string' ? code.trim().replace(/^QCAI:/, '') : null
-      const o = state.operators.find((x) => (nik ? x.nik === nik : x.id === operatorId))
-      if (!o) fail('Kode ini bukan milik operator yang terdaftar.', 404)
-      if (jobId && o.jobId !== jobId) fail(`${o.name} terdaftar di ${jobOf(o.jobId).name}, bukan di job ini.`, 409)
-      const on = !o.on
-      // satu job hanya punya satu operator yang sedang bekerja
-      set((s) => ({ operators: s.operators.map((p) => (p.id === o.id ? { ...p, on } : on && p.on && p.jobId === o.jobId ? { ...p, on: false } : p)) }))
-      return { name: o.name, on }
-    }],
-    saveOperator: ['atur', (u, { id, name, nik, shift, jobId }) => {
-      const was = id && (state.operators.find((x) => x.id === id) || fail('Operator tidak ditemukan.', 404))
-      const v = { id: id || uid('o'), name: text(name, 'Nama', 80), nik: text(nik, 'Nomor induk', 30), shift: oneOf(shift, ['Pagi', 'Malam'], 'Shift'), jobId: jobOf(jobId).id, on: !!was?.on && was.jobId === jobId }
-      if (state.operators.some((x) => x.nik === v.nik && x.id !== v.id)) fail('Nomor induk ini sudah dipakai.', 409)
-      set((s) => ({ operators: upsert(s.operators, v) }))
+    // hanya untuk mode contoh, meniru pergantian operator di Henkaten Board
+    demoSwap: ['anotasi', (u, { jobId }) => {
+      if (!simulate) fail('Hanya tersedia di mode contoh.', 403)
+      const o = state.operators.find((x) => !x.on && x.jobId === jobOf(jobId).id) || fail('Tidak ada operator pengganti di data contoh.', 409)
+      assign([{ jobId, nik: o.nik, name: o.name, shift: o.shift }])
+      return o.name
     }],
     saveUser: ['atur', (u, { id, name, role, area, username, off }) => {
       const was = id && (state.users.find((x) => x.id === id) || fail('Pengguna tidak ditemukan.', 404))
@@ -305,5 +326,5 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     return a[1](user, args && typeof args === 'object' ? args : {})
   }
 
-  return { get: () => state, live, act, advance, ingest, checkReminders, upMaster, touchUser: (id) => set((s) => ({ users: s.users.map((u) => (u.id === id ? { ...u, last: Date.now() } : u)) })), reset(s) { for (const k in live) delete live[k]; state = { ...s, pending: {} } } }
+  return { get: () => state, live, act, advance, ingest, assign, checkReminders, upMaster, touchUser: (id) => set((s) => ({ users: s.users.map((u) => (u.id === id ? { ...u, last: Date.now() } : u)) })), reset(s) { for (const k in live) delete live[k]; state = { ...s, pending: {} } } }
 }

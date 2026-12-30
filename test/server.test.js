@@ -9,7 +9,7 @@ const dir = mkdtempSync(path.join(tmpdir(), 'qcai-'))
 const PW = 'sandi-uji-123'
 let app, U
 const start = async (o = {}) => {
-  app = await createApp({ dataDir: dir, dist: dir, demo: true, password: PW, aiKey: 'kunci-uji', ...o })
+  app = await createApp({ dataDir: dir, dist: dir, demo: true, password: PW, aiKey: 'kunci-uji', henkatenKey: 'kunci-henkaten', ...o })
   await new Promise((ok) => app.server.listen(0, '127.0.0.1', ok))
   U = `http://127.0.0.1:${app.server.address().port}`
 }
@@ -39,10 +39,10 @@ test('login salah ditolak, cookie aman', async () => {
   assert.match((await call('POST', 'login', { username: 'Sinta', password: PW })).raw, /HttpOnly; SameSite=Strict/)
 })
 test('hak peran dijaga server', async () => {
-  const lihat = await login('lina'), tablet = await login('stasiun1'), admin = await login('mira')
+  const lihat = await login('lina'), admin = await login('mira')
   const a = { cycleId: 'panoramic-122', i: 3, res: 'ok' }
-  for (const c of [lihat, tablet, admin]) assert.equal((await act(c, 'decide', a)).code, 403)
-  assert.equal((await act(lihat, 'scan', { code: 'QCAI:100234' })).code, 403)
+  for (const c of [lihat, admin]) assert.equal((await act(c, 'decide', a)).code, 403)
+  assert.equal((await act(lihat, 'demoSwap', { jobId: 'panoramic' })).code, 403)
   assert.equal((await act(await login('sinta'), 'saveUser', { name: 'X', role: 'Admin', area: 'Y', username: 'xxx', password: PW })).code, 403)
   assert.equal((await act(admin, 'constructor', {})).code, 404)
 })
@@ -82,11 +82,12 @@ test('rekam, kirim video, anotasi, setujui: tepat satu master aktif', async () =
   const on = app.core.get().masters.filter((m) => m.jobId === 'panoramic' && m.model === 'Fortuner' && m.status === 'approved')
   assert.deepEqual(on.map((m) => m.id), [id])
 })
-test('scan QR operator', async () => {
-  const t = await login('stasiun1')
-  assert.equal((await act(t, 'scan', { code: 'QCAI:999', jobId: 'panoramic' })).code, 404)
-  assert.equal((await act(t, 'scan', { code: 'QCAI:100241', jobId: 'panoramic' })).code, 409)
-  assert.deepEqual((await act(t, 'scan', { code: 'QCAI:100260', jobId: 'panoramic' })).body.value, { name: 'Fajar Nugraha', on: true })
+test('data Henkaten butuh kuncinya sendiri dan langsung dipakai', async () => {
+  const kirim = (key, assignments) => call('POST', 'henkaten', { assignments }, null, { authorization: 'Bearer ' + key })
+  const row = { jobId: 'panoramic', nik: '100260', name: 'Fajar Nugraha' }
+  assert.equal((await kirim('kunci-uji', [row])).code, 401)
+  assert.equal((await kirim('kunci-henkaten', [{ jobId: 'tidakada', nik: '1', name: 'A' }])).code, 404)
+  assert.deepEqual((await kirim('kunci-henkaten', [row])).body, { ok: true, changed: 1 })
   assert.deepEqual(app.core.get().operators.filter((o) => o.on && o.jobId === 'panoramic').map((o) => o.nik), ['100260'])
 })
 test('pengguna baru wajib ganti kata sandi, nonaktif langsung keluar', async () => {

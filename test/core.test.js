@@ -42,3 +42,32 @@ test('tanpa simulasi tidak ada siklus karangan', () => {
   core.advance(); core.advance(Date.now() + 60000)
   assert.deepEqual(core.live, {})
 })
+const onJob = (core, id) => core.get().operators.find((o) => o.on && o.jobId === id)?.name
+test('pergantian operator dari Henkaten berlaku mulai siklus berikutnya', () => {
+  const { core, send } = make()
+  send('start')
+  core.assign([{ jobId: 'panoramic', nik: '900001', name: 'Operator Baru' }])
+  send('end')
+  send('start'); send('end')
+  const [a, b] = core.get().cycles.slice(-2).map((c) => core.get().operators.find((o) => o.id === c.operatorId).name)
+  assert.deepEqual([a, b], ['Raka Wijaya', 'Operator Baru'])
+  assert.deepEqual((({ from, to }) => [from, to])(core.get().henkaten.changes[0]), ['Raka Wijaya', 'Operator Baru'])
+})
+test('tukar tempat, job kosong, dan kiriman berulang', () => {
+  const { core } = make()
+  const swap = [{ jobId: 'panoramic', nik: '100241', name: 'Dimas Prakoso' }, { jobId: 'depan', nik: '100234', name: 'Raka Wijaya' }]
+  assert.equal(core.assign(swap).changed, 2)
+  assert.equal(core.assign(swap).changed, 0)
+  assert.deepEqual([onJob(core, 'panoramic'), onJob(core, 'depan')], ['Dimas Prakoso', 'Raka Wijaya'])
+  core.assign([{ jobId: 'panoramic', nik: null }])
+  assert.equal(onJob(core, 'panoramic'), undefined)
+  assert.throws(() => core.assign([{ ...swap[0], jobId: 'depan' }, { ...swap[0], jobId: 'panoramic' }]), /dua job/)
+  assert.equal(onJob(core, 'depan'), 'Raka Wijaya')
+})
+test('data versi lama tetap terbuka', () => {
+  const { henkaten, ...old } = seed()
+  old.users = [...old.users, { id: 'u6', name: 'Tablet', role: 'Stasiun', area: 'x' }]
+  const s = createCore(old).get()
+  assert.deepEqual(s.henkaten, { at: null, changes: [] })
+  assert.equal(s.users.at(-1).role, 'Pemantau')
+})

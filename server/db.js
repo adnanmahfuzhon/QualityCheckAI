@@ -4,7 +4,7 @@ import { cycleResult } from '../src/logic.js'
 import { isOpenCycle } from '../src/core.js'
 
 export const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs']
-export const VALUES = ['rules', 'models', 'trial', 'remind', 'select', 'counter', 'pending']
+export const VALUES = ['rules', 'models', 'trial', 'remind', 'select', 'counter', 'henkaten', 'pending']
 export const idOf = (x) => x.id ?? x.jobId
 
 /** Beda dua keadaan data, dipakai untuk menyimpan dan untuk dikirim ke layar. */

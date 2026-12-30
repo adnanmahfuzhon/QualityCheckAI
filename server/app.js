@@ -14,7 +14,7 @@ import { createAuth, sameKey, checkPassword } from './auth.js'
 const KEEP = 1500, SEND = 500, MAX_VIDEO = 500 * 1024 * 1024
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ico': 'image/x-icon' }
 
-export async function createApp({ dataDir, dist, demo = false, password, aiKey = '', https = false }) {
+export async function createApp({ dataDir, dist, demo = false, password, aiKey = '', henkatenKey = '', https = false }) {
   const videos = path.join(dataDir, 'video')
   mkdirSync(videos, { recursive: true })
   const store = openDb(path.join(dataDir, demo ? 'demo.db' : 'qualitycheckai.db'))
@@ -74,6 +74,7 @@ export async function createApp({ dataDir, dist, demo = false, password, aiKey =
     if (!allowMustChange && auth.mustChange(u.id)) fail('Ganti kata sandi dulu.', 403)
     return u
   }
+  const machine = (req, key, name) => { if (!key || !sameKey(/^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1], key)) fail(`Kunci ${name} salah.`, 401) }
   const need = (u, right) => can(u, right) || fail('Peran kamu tidak boleh melakukan ini.', 403)
   const videoFile = (id) => { const m = core.get().masters.find((x) => x.id === id); if (!m) fail('Rekaman tidak ditemukan.', 404); return [m, path.join(videos, `${m.id}.bin`)] }
 
@@ -112,8 +113,12 @@ export async function createApp({ dataDir, dist, demo = false, password, aiKey =
       json(res, 200, { value: value ?? null })
     },
     'POST ai': async (req, res) => {
-      if (!aiKey || !sameKey(/^Bearer (.+)$/.exec(req.headers.authorization || '')?.[1], aiKey)) fail('Kunci AI salah.', 401)
+      machine(req, aiKey, 'AI')
       json(res, 200, core.ingest(await body(req)))
+    },
+    'POST henkaten': async (req, res) => {
+      machine(req, henkatenKey, 'Henkaten')
+      json(res, 200, core.assign((await body(req)).assignments))
     },
     'GET cycles': (req, res, url) => {
       need(who(req), 'lihat')
