@@ -4,13 +4,27 @@ Platform pemantauan kerja secara live. Kamera tetap di area job, AI menilai seti
 
 Job uji coba pertama: **Prepare Glass**, untuk Avanza dan Yaris Cross. Urutan kerjanya ada di `src/work.js`.
 
-Demo: https://adnanmahfuzhon.github.io/QualityCheckAI/ (berjalan di browser tanpa server, data tersimpan di browser masing-masing).
+Aplikasi: https://adnanmahfuzhon.github.io/QualityCheckAI/ . AI berjalan langsung dari kamera laptop atau tablet yang membuka alamat ini, tanpa server. Data, video, dan klip hanya tersimpan di browser perangkat itu. Data contoh dengan simulasi masih ada, lewat tautan di halaman masuk.
+
+## Percobaan di satu line
+
+Pakai satu laptop atau tablet dengan Chrome atau Edge terbaru, pada dudukan yang tidak bergerak.
+
+1. Masuk sebagai **Admin**, buka **Posisi kamera**, lalu tekan **Pakai kamera perangkat ini**. Pilih kamera depan atau belakang, arahkan ke area kerja, lalu simpan foto acuan. Jarak ke operator paling jauh sekitar 4 meter. Kepala, badan, dan kedua tangan harus terlihat.
+2. Masuk sebagai **Group Leader**, buka **Anotasi dan master**, lalu rekam 1 siklus yang benar untuk setiap model mobil.
+3. Di layar anotasi, putar video dan tekan **Selesai, lanjut** setiap satu langkah selesai. Tekan **Sarankan area**, periksa kotaknya, lalu kirim ke GL dan setujui.
+4. Isi nama operator di menu **Operator**, lalu pilih model mobil di **Live**. Penilaian mulai saat tangan operator masuk area langkah 1.
+5. Langkah NG dan perlu dicek muncul di **Keputusan**, dengan klip aslinya.
+
+Biarkan halaman tetap terbuka. Kalau layar terkunci atau tab ditutup, kamera berhenti dan aplikasi menulis bahwa kamera mati.
 
 ## Status versi ini
 
-**Sudah bekerja:** server dan database, login dengan kata sandi, hak akses per peran yang dijaga server, pemantauan live yang sama di semua layar, rekam dan simpan video master, impor urutan kerja per model, anotasi langkah dan area kerja, anotasi kotak objek dengan bantuan YOLO, unduh data latih, pasang model hasil latihan, persetujuan master, keputusan GL, penutupan NG, pengingat GL dan SH, operator mengikuti data Henkaten Board, unit dan model kendaraan mengikuti manifest, takt time per plant, versi urutan kerja, mapping kamera, job, dan model AI, akses per area, riwayat, dan unduh Excel.
+**Sudah bekerja:** penilaian OK, NG, atau perlu dicek dari gambar kamera perangkat, klip langkah yang bermasalah, deteksi kamera bergeser, rekam master, saran area kerja dari gerakan tangan, anotasi langkah dan kotak objek, unduh data latih, pasang model YOLO hasil latihan, persetujuan master, keputusan GL, penutupan NG, pengingat GL dan SH, operator dan model mobil diisi manual, takt time per plant, versi urutan kerja, mapping kamera, akses per peran dan area, riwayat, unduh Excel, serta versi server dengan kata sandi dan layar pemantauan di perangkat lain.
 
-**Belum ada:** sambungan ke Henkaten Board dan manifest produksi yang asli (datanya masih contoh), login lewat akun Henkaten, sambungan kamera RTSP, program AI yang membaca gambar kamera live (penilaian OK/NG masih simulasi dan belum memakai YOLO), klip video per langkah, deteksi kamera bergeser, dan pengiriman ke SW Observation. Gambar di layar live masih gambar contoh.
+**Batasnya:** AI menilai apakah tangan yang benar berada cukup lama di area kerja yang benar dan urutannya sesuai. AI belum menilai mutu hasil, misalnya kaca benar-benar bersih. Objek seperti kaca dan alat baru dikenali setelah model YOLO dilatih dengan gambar dari line. Pengujian baru memakai video uji, belum di line asli.
+
+**Belum ada:** sambungan ke Henkaten Board dan manifest produksi, login lewat akun Henkaten, kamera RTSP, dan pengiriman ke SW Observation.
 
 ## Menjalankan
 
@@ -28,6 +42,17 @@ npm run build
 npm start        # hanya ada pengguna "admin", kata sandinya wajib diganti saat pertama masuk
 ```
 
+### Tablet sebagai kamera, layar lain memantau
+
+Browser hanya membuka kamera lewat `https` atau `localhost`. Di jaringan pabrik, jalankan server dengan:
+
+```bash
+npm run build
+npm run tablet   # https di jaringan lokal, alamatnya ditulis di terminal
+```
+
+Buka alamat itu di tablet. Sertifikatnya dibuat sendiri oleh server, jadi browser menampilkan peringatan sekali. Setelah kamera dinyalakan di tablet, layar lain melihat gambar dan hasilnya di **Live**. Satu kamera hanya bisa dikirim dari satu perangkat.
+
 | Pengaturan | Isi |
 |---|---|
 | `PORT` | Port server, bawaan 8080 |
@@ -38,7 +63,7 @@ npm start        # hanya ada pengguna "admin", kata sandinya wajib diganti saat 
 | `MANIFEST_KEY` | Kunci untuk kiriman manifest produksi. Kalau kosong, pintunya tertutup. |
 | `HTTPS=1` | Pakai kalau server ada di belakang alamat https |
 
-Browser hanya membuka kamera (rekam master) lewat `https` atau `localhost`. Jangan simpan kata sandi, kunci, nama asli, atau video pabrik di repo ini.
+Jangan simpan kata sandi, kunci, nama asli, atau video pabrik di repo ini.
 
 Pengembangan: jalankan `npm run server` dan `npm run dev` di dua terminal. `npm run build:pages` membuat demo tanpa server di `dist-pages/`, dan `npm test` menguji aturan, inti, dan server.
 
@@ -49,6 +74,9 @@ Pengembangan: jalankan `npm run server` dan `npm run dev` di dua terminal. `npm 
 | `src/logic.js` | Aturan penilaian dan hak akses |
 | `src/core.js` | Data, siklus live, dan semua tindakan. Dipakai server dan pratinjau. |
 | `src/tracker.js` | Menentukan langkah mulai dan selesai dari posisi tangan dan objek |
+| `src/camera.js`, `src/pose/` | Kamera perangkat, pengenal tangan, dan saran area kerja |
+| `src/clip.js` | Klip langkah yang NG atau perlu dicek |
+| `src/editor.jsx` | Bagian bersama layar anotasi |
 | `src/migrate.js` | Menyesuaikan data versi lama |
 | `server/` | HTTP, login, SQLite, video |
 | `src/store.js` | Penghubung layar dengan server |
@@ -57,6 +85,14 @@ Pengembangan: jalankan `npm run server` dan `npm run dev` di dua terminal. `npm 
 | `src/sequence.js` | Pembaca file CSV urutan kerja |
 | `src/yolo/`, `src/dataset.js` | YOLOX di browser dan pembuat data latih |
 | `training/` | Program dan panduan melatih model |
+
+## Pengenal tangan
+
+Tangan dikenali dengan MediaPipe Pose Landmarker dari Google (Apache 2.0, `public/models/LICENSE-MEDIAPIPE.txt`). Model berjalan di browser perangkat kamera, jadi gambarnya tidak dikirim ke layanan luar. Aplikasi memakai model yang teliti, lalu pindah ke model ringan kalau perangkatnya lambat.
+
+[Kartu modelnya](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf) menyebut batas ini: orang dalam jarak sekitar 4 meter, kepala terlihat, dan bukan untuk keputusan yang menyangkut keselamatan jiwa. Kartu itu juga menyebut pengawasan (surveillance) dan pengenalan identitas di luar tujuan modelnya. Aplikasi ini tidak mengenali wajah atau identitas. Bahas poin pengawasan dengan pelanggan sebelum dipakai tetap.
+
+Di versi server, perangkat kamera mengirim titik tangan ke `POST /api/frames`, gambar terakhir ke `/api/picture/<kamera>` (hanya di memori), foto acuan ke `/api/ref/<kamera>`, dan klip ke `/api/clip/<siklus>/<langkah>`. Klip dihapus setelah 30 hari.
 
 ## YOLO dan data latih
 
@@ -72,7 +108,7 @@ Cara termudah adalah mengirim posisi tangan dan objek setiap gambar. Server yang
 {"type":"frame","jobId":"panoramic","left":{"x":0.42,"y":0.51},"right":null,"objects":[{"label":"Panoramic roof","x":0.2,"y":0.3,"w":0.6,"h":0.3}]}
 ```
 
-Posisi memakai skala 0 sampai 1. Tangan yang tidak terlihat diisi `null`. Aturan mulai per langkah (tangan, objek, atau langsung) diatur di master standar. Aturan ini sudah diuji dengan titik buatan, belum dengan video asli.
+Posisi memakai skala 0 sampai 1. Tangan yang tidak terlihat diisi `null`. Aturan mulai per langkah (tangan, objek, atau langsung) diatur di master standar. Aturan ini sudah diuji dengan titik buatan, dan video uji, belum dengan video dari line.
 
 Kalau program AI menentukan sendiri batas langkahnya, kirim kejadian berikut:
 

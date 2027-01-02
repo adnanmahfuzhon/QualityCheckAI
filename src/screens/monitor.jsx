@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import writeExcel from 'write-excel-file/browser'
-import { useStore, useTick, useCycles, useCycle, now as serverNow, live, jobOf, opOf, me, queueOf, findCycle, decide, closeNg, openNg, selectModel, skipUnit, setTakt, readNotifs } from '../store.js'
-import { can, readiness, cycleResult, RES, dtk, finalRes, needsDecision, escalation, activeMaster, RIGHTS, KINDS, kindOf, ctJudge, taktOf, modelNow, nextUnit, unitText, opens } from '../logic.js'
+import { useStore, useTick, useCycles, useCycle, now as serverNow, live, jobOf, opOf, me, queueOf, findCycle, decide, closeNg, openNg, selectModel, skipUnit, setTakt, readNotifs, stopCycle, useSession }  from '../store.js'
+import { can, readiness, cycleResult, RES, dtk, finalRes, needsDecision, escalation, activeMaster, RIGHTS, KINDS, kindOf, ctJudge, taktOf, stepsOf, modelNow, nextUnit, unitText, opens } from '../logic.js'
 import { Page, Card, Icon, Btn, Status, Select, Field, Input, Camera, Bar, Table, Pager, Modal, jam, jamDtk, tgl, isoDay, handMarks } from '../ui.jsx'
+import { useFeed, handsIn, CamNote, TurnOn, RealClip } from '../feed.jsx'
 import { go, toast } from '../nav.js'
 
 const jobOpts = (s) => s.jobs.map((j) => [j.id, j.name])
@@ -27,7 +28,9 @@ export function Live({ jobId }) {
   const model = modelNow(s, id), next = s.select[id] === 'auto' ? nextUnit(s, id) : null
   const [setT, setSetT] = useState(false)
   const r = readiness(s, id, model)
-  const L = live[id]
+  const { demo } = useSession(), feed = useFeed(r.cam?.id, !demo)
+  // siap, tetapi operator belum mulai: layar yang sama dengan langkah 1 ditunggu
+  const L = live[id] || (!demo && r.ready && { waiting: true, model, no: (s.counter[id] || 0) + 1, operatorId: s.operators.find((o) => o.on && o.jobId === id)?.id, takt: taktOf(s, id), unit: next, start: serverNow(), pause: 1, segs: r.master.segs, names: stepsOf(job, model).map((x) => x.name), steps: [], i: 0 })
   const user = me(s)
   const at = L?.i ?? 0, list = useRef()
   // daftar panjang digulir di dalam kotaknya sendiri, langkah sekarang selalu terlihat
@@ -36,12 +39,12 @@ export function Live({ jobId }) {
     <div className="head">
       <div className="row grow" style={{ alignItems: 'end' }}>
         <div className="pj"><Select label="Pilih job" value={id} onChange={(v) => go('/live/' + v)} options={jobOpts(s)} /></div>
-        <div className="pm"><Select label="Model kendaraan" value={s.select[id]} disabled={!can(user, 'anotasi')} onChange={async (v) => { if (await selectModel(id, v)) toast('Dipakai mulai siklus berikutnya') }} options={[['auto', 'Otomatis (manifest)'], ...s.models]} /></div>
+        <div className="pm"><Select label="Model kendaraan" value={s.select[id]} disabled={!can(user, 'anotasi')} onChange={async (v) => { if (await selectModel(id, v)) toast('Dipakai mulai siklus berikutnya') }} options={[...(s.manifest.units.length || s.select[id] === 'auto' ? [['auto', s.manifest.units.length ? 'Otomatis (manifest)' : 'Pilih mobil']] : []), ...s.models]} /></div>
       </div>
       {L && <div className="row" style={{ gap: 20 }}>
-        <span className="row" style={{ gap: 8 }}><Icon n="user" />{opOf(L.operatorId)?.name || 'Belum ada operator di Henkaten'}</span>
-        <span className="row" style={{ gap: 8 }}><Icon n="jam" /><span>{L.model}, {L.unit ? `unit ${L.unit.seq || L.unit.id}` : `siklus ke-${L.no}`}<span className="mulai">, mulai {jamDtk(L.start)}</span></span></span>
-        <span className="live">LIVE</span></div>}
+        <span className="row" style={{ gap: 8 }}><Icon n="user" />{opOf(L.operatorId)?.name || 'Operator belum diisi'}</span>
+        <span className="row" style={{ gap: 8 }}><Icon n="jam" /><span>{L.model}, {L.unit ? `unit ${L.unit.seq || L.unit.id}` : `siklus ke-${L.no}`}{!L.waiting && <span className="mulai">, mulai {jamDtk(L.start)}</span>}</span></span>
+        <span className={`live ${demo || feed.el ? '' : 'mati'}`}>{demo ? 'CONTOH' : feed.el ? 'LIVE' : 'TANPA GAMBAR'}</span></div>}
     </div>
   )
   if (!L) return <>{pick}<NotReady s={s} id={id} job={job} model={model} r={r} user={user} /></>
@@ -53,28 +56,28 @@ export function Live({ jobId }) {
   const total = (end - L.start) / 1000
   const work = L.steps.reduce((a, x) => a + x.dur, 0) + t
   const takt = L.takt, over = takt && total > takt, plant = s.plants.find((p) => p.id === job.plantId), stepT = running ? t : L.steps.at(-1)?.dur || 0
-  const nextI = L.pause ? L.i + 1 : L.i + 1 < L.segs.length ? L.i + 1 : null
+  const nextI = L.waiting ? 0 : L.i + 1 < L.segs.length ? L.i + 1 : null
   const alerts = L.steps.map((x, i) => ({ x, i })).filter(({ x }) => needsDecision(x) || (x.decision?.res === 'ng' && !x.closed))
   const al = alerts.at(-1)
   const seg = L.segs[L.i]
-  const mark = running ? { left: 'ok', right: 'ok' } : handMarks(L.steps.at(-1))
+  const mark = !demo ? handsIn(feed.pose, L.waiting || L.pause ? L.segs[nextI]?.area : seg.area, s.rules.margin) : running ? { left: 'ok', right: 'ok' } : handMarks(L.steps.at(-1))
   return (
     <div className="one">{pick}
       <div className="lv">
         <div className="lv-main">
           <Card className="vid">
             <div ref={box} className="fit">
-              <Camera person area={seg.area} next={!L.done && nextI != null ? L.segs[nextI].area : null} {...mark} label={`Kamera live ${job.name}`}>
-                <span className="tag small-hide" style={{ left: '55.4%', top: '10%' }}>Operator</span>
+              <Camera person src={demo ? undefined : feed.el || undefined} pose={demo ? undefined : feed.pose} area={L.waiting ? null : seg.area} next={!L.done && nextI != null ? L.segs[nextI].area : null} {...mark} label={`Kamera live ${job.name}`}>
+                {demo && <span className="tag small-hide" style={{ left: '55.4%', top: '10%' }}>Operator</span>}
                 <button className="ib" style={{ position: 'absolute', right: 16, top: 16 }} aria-label="Layar penuh" onClick={() => (document.fullscreenElement ? document.exitFullscreen() : box.current.requestFullscreen?.())}><Icon n="besar" /></button>
                 <div className="tags"><span className="tag big"><Icon n="timer" s={26} />{dtk(total)} dtk</span>
-                  <span className="tag">{L.done ? 'Siklus selesai' : L.pause ? 'Jeda' : `${L.names[cur]}${L.conf == null ? '' : `, yakin ${L.conf}%`}`}</span></div>
+                  <span className="tag">{L.waiting ? 'Menunggu langkah 1' : L.done ? 'Siklus selesai' : L.pause ? 'Jeda' : `${L.names[cur]}${L.conf == null ? '' : `, yakin ${L.conf}%`}`}</span></div>
               </Camera>
             </div>
             <div className="now">
-              <div><p className="small muted">{L.done ? 'Siklus selesai' : `Sekarang, langkah ${cur + 1} dari ${L.segs.length}`}</p>{L.done ? <Status k={cycleResult(L.steps)}>{RES[cycleResult(L.steps)]}</Status> : <h2>{L.names[cur]}</h2>}</div>
+              <div><p className="small muted">{L.waiting ? 'Siklus berikutnya' : L.done ? 'Siklus selesai' : `Sekarang, langkah ${cur + 1} dari ${L.segs.length}`}</p>{L.done ? <Status k={cycleResult(L.steps)}>{RES[cycleResult(L.steps)]}</Status> : <h2>{L.waiting ? 'Menunggu operator mulai' : L.names[cur]}</h2>}{feed.mine && <CamNote id={r.cam.id} />}</div>
               <div className="stack"><div className="kv"><b>{dtk(stepT)} dtk</b><span className="muted">target {dtk(seg.target)} dtk</span></div><Bar label="Waktu langkah" v={stepT / seg.target} tone={stepT > seg.target ? 'ng' : 'ok'} /></div>
-              <div><p className="small muted">Berikutnya</p><h2>{!L.done && nextI != null ? L.names[nextI] : 'Siklus baru'}</h2>{!L.done && nextI != null && <p className="small muted when">Dicek {whenText(L.segs[nextI], s.labels)}</p>}</div>
+              <div><p className="small muted">{L.waiting ? 'Mulai dari' : 'Berikutnya'}</p><h2>{!L.done && nextI != null ? L.names[nextI] : 'Siklus baru'}</h2>{!L.done && nextI != null && <p className="small muted when">Dicek {whenText(L.segs[nextI], s.labels)}</p>}</div>
             </div>
           </Card>
         </div>
@@ -90,11 +93,12 @@ export function Live({ jobId }) {
           <Card><div className="pad cyc">
             <div className="kv"><span><span className="big">{dtk(total)}</span> {takt ? `dari takt ${dtk(takt)} dtk` : 'dtk'}</span>{plant && can(user, 'anotasi') && <button className="link" onClick={() => setSetT(true)}>Atur takt</button>}</div>{takt && <Bar label="Cycle time dibanding takt time" v={total / takt} tone={over ? 'ng' : 'ok'} />}
             <div className="kv small"><span className="muted">Kerja <b>{dtk(work)}</b></span><span className="muted">Jeda <b>{dtk(Math.max(0, total - work))}</b></span>{takt && <span className="muted">{over ? 'Lewat' : 'Sisa'} <b>{dtk(Math.abs(takt - total))} dtk</b></span>}</div>
-            {s.select[id] === 'auto' && <div className="kv small unit"><span className="muted">Unit berikutnya <b>{next ? `${next.seq || next.id}, ${next.model}` : 'belum ada'}</b></span>{next && can(user, 'anotasi') && <button className="link" onClick={() => skipUnit(id, next.id)}>Lewati</button>}</div>}</div></Card>
+            {s.select[id] === 'auto' && <div className="kv small unit"><span className="muted">Unit berikutnya <b>{next ? `${next.seq || next.id}, ${next.model}` : 'belum ada'}</b></span>{next && can(user, 'anotasi') && <button className="link" onClick={() => skipUnit(id, next.id)}>Lewati</button>}</div>}
+            {!demo && !L.waiting && !L.done && can(user, 'anotasi') && <div className="kv small unit"><button className="link" onClick={async () => { if (await stopCycle(id, true)) toast('Siklus diselesaikan. Langkah yang belum terlihat dinilai terlewat.') }}>Selesaikan siklus</button><button className="link" onClick={async () => { if (await stopCycle(id, false)) toast('Siklus dibatalkan dan tidak dinilai') }}>Batalkan</button></div>}</div></Card>
           {al ? <Card className={finalRes(al.x) === 'ng' ? 'bad' : 'warn'} role="alert"><div className="pad cyc">
             <h3 className="row"><span className={`status s-${finalRes(al.x)}`}><Icon n="awas" s={22} /></span>{al.x.name} {finalRes(al.x) === 'ng' ? 'NG' : 'perlu dicek'}</h3><p className="small">{al.x.reason}{!al.x.decision && finalRes(al.x) === 'ng' ? ' GL dipanggil, line tidak berhenti otomatis.' : ''}</p>
             <Btn kind="main" onClick={() => go(al.x.decision || !opens(user, 'keputusan') ? `/siklus/${L.id}` : `/keputusan/${L.id}/${al.i}`)}>{al.x.decision && can(user, 'putuskan') ? 'Isi penyebab dan tindakan' : can(user, 'putuskan') ? 'Lihat klip dan putuskan' : 'Lihat klip'}</Btn></div></Card>
-            : <Card><div className="pad cyc"><Status k="ok">Tidak ada masalah di siklus ini</Status></div></Card>}
+            : <Card><div className="pad cyc"><Status k={L.waiting ? 'off' : 'ok'}>{L.waiting ? 'Belum ada siklus berjalan' : 'Tidak ada masalah di siklus ini'}</Status></div></Card>}
         </div>
       </div>
       {setT && <TaktForm plant={plant} onClose={() => setSetT(false)} />}
@@ -105,15 +109,20 @@ export function Live({ jobId }) {
 function NotReady({ s, id, job, model, r, user }) {
   const m = s.masters.find((x) => x.jobId === id && x.model === model && ['draft', 'review'].includes(x.status))
   const st = [r.cam?.ref && r.cam.on, !!m || !!r.master, !!r.master]
+  const { demo } = useSession()
+  if (!model && !demo && can(user, 'anotasi')) return <Card><div className="pad" style={{ padding: 36 }}><h1>Mobil apa yang dikerjakan?</h1><p className="muted">Manifest produksi belum tersambung, jadi model dipilih manual. Ganti pilihannya setiap model mobil berganti, sebelum siklus dimulai.</p><div className="row">{s.models.map((m) => <Btn key={m} kind="main" onClick={() => selectModel(id, m)}>{m}</Btn>)}</div></div></Card>
   if (!model) return <Card><div className="pad"><h1>Model kendaraan belum diketahui</h1><p className="muted">Belum ada unit berikutnya di manifest produksi. Tunggu data manifest, atau pilih model kendaraan secara manual di atas.</p></div></Card>
   if (r.ready) return <Card><div className="pad"><h2>Menunggu siklus berikutnya</h2></div></Card>
-  const act = !st[0] ? ['Buka posisi kamera', '/posisi/' + id, 'atur'] : m?.status === 'review' ? ['Review master', '/review/' + m.id, 'setujui'] : m ? ['Lanjutkan anotasi', '/anotasi/' + m.id, 'anotasi'] : ['Rekam master', `/rekam/${id}/${encodeURIComponent(model)}`, 'anotasi']
+  const act = !st[0] && !(r.cam?.ref && m) ? ['Buka posisi kamera', '/posisi/' + id, 'atur'] : m?.status === 'review' ? ['Review master', '/review/' + m.id, 'setujui'] : m ? ['Lanjutkan anotasi', '/anotasi/' + m.id, 'anotasi'] : ['Rekam master', `/rekam/${id}/${encodeURIComponent(model)}`, 'anotasi']
   return (
     <Card><div className="pad" style={{ padding: 36 }}><h1>{job.name} belum bisa dipantau</h1><p className="muted">{r.why}. {model} tidak dinilai sampai langkah di bawah selesai.</p>
       <ol className="steps">{['Kamera menyala dan posisinya disimpan', `Rekam dan anotasi 1 siklus ${model}`, 'GL atau SH menyetujui anotasi sebagai master'].map((t, i) => <li key={t}><span className={`no ${st[i] ? 'ok' : ''}`}>{st[i] ? <Icon n="ok" s={18} w={3} /> : i + 1}</span><div><b>{t}</b><div className="small muted">{st[i] ? 'Selesai' : 'Belum'}</div></div></li>)}</ol>
-      <div>{can(user, act[2]) && <Btn kind="main" onClick={() => go(act[1])}>{act[0]}</Btn>}{!can(user, act[2]) && <p className="small muted" style={{ marginTop: 10 }}>Langkah ini dikerjakan {RIGHTS[act[2]].roles.join(' atau ')}.</p>}</div></div></Card>
+      {!demo && r.cam && <CamNote id={r.cam.id} />}
+      <div className="row">{!demo && r.cam?.ref && !r.cam.on && can(user, 'anotasi') ? <TurnOn id={r.cam.id} /> : can(user, act[2]) && <Btn kind="main" onClick={() => go(act[1])}>{act[0]}</Btn>}{!can(user, act[2]) && <p className="small muted" style={{ marginTop: 10 }}>Langkah ini dikerjakan {RIGHTS[act[2]].roles.join(' atau ')}.</p>}</div></div></Card>
   )
 }
+
+function Shot({ c, area, label }) { const { demo } = useSession(), f = useFeed(c.id, !demo); return <Camera area={area} label={label} {...(!demo && { src: f.el || undefined, pose: f.pose })} /> }
 
 export function Cameras() {
   const s = useStore()
@@ -126,7 +135,7 @@ export function Cameras() {
       <div className="g2">{list.map(({ c, job }) => {
         const L = live[job.id], n = q.filter((x) => x.c.jobId === job.id).length, b = ng.filter((x) => x.c.jobId === job.id).length
         const [k, t] = !c.on ? ['off', 'Kamera mati'] : b ? ['ng', `${b} NG belum ditutup`] : n ? ['cek', `${n} perlu keputusan`] : L ? ['ok', 'Tidak ada masalah'] : ['off', 'Tidak dinilai']
-        return <Card key={job.id}>{c.on ? <Camera area={L?.segs[L.i].area} label={`Kamera ${job.name}`} /> : <div className="off"><b>Kamera mati sejak {jam(c.since)}</b><span className="muted">Periksa kabel jaringan dan daya kamera.</span></div>}
+        return <Card key={job.id}>{c.on ? <Shot c={c} area={L?.segs[L.i]?.area} label={`Kamera ${job.name}`} /> : <div className="off"><b>Kamera mati sejak {jam(c.since)}</b><span className="muted">Nyalakan lagi di perangkat kameranya.</span></div>}
           <div className="pad" style={{ gap: 4 }}><div className="kv"><h2>{job.name}</h2><Status k={k}>{t}</Status></div>
             <div className="kv muted"><span>{(L && opOf(L.operatorId)?.name) || 'Belum ada operator'}</span><span>{L ? (L.done ? 'Siklus selesai' : `Langkah ${L.i + 1} dari ${L.segs.length}`) : c.on ? readiness(s, job.id, modelNow(s, job.id)).why : 'Tidak terpantau'}</span></div>
             {(c.on || opens(me(s), 'posisi')) && <button className="link" onClick={() => go(c.on ? '/live/' + job.id : '/posisi/' + c.id)}>{c.on ? 'Lihat live' : 'Periksa kamera'}</button>}</div></Card>
@@ -178,7 +187,8 @@ export function Decisions({ cid, i }) {
   )
 }
 
-function Clip({ s, c, st, i }) {
+function Clip(p) { const { demo } = useSession(); return demo ? <SampleClip {...p} /> : <RealClip {...p} area={segOf(p.s, p.c, p.i)?.area} /> }
+function SampleClip({ s, c, st, i }) {
   const [play, setPlay] = useState(0)
   useTick(play ? 100 : 5000)
   const t = play ? Math.min(st.dur, (Date.now() - play) / 1000) : 0

@@ -187,3 +187,48 @@ test('titik tangan dari program AI menjalankan siklus', () => {
   for (let k = 61; k <= 75; k++) send('frame', { at: t0 + k * 100, left: at(0.45), right: at(0.45) })
   assert.deepEqual(core.get().cycles.at(-1).steps.map((x) => x.res), ['ok', 'ok'])
 })
+
+/** Data tanpa simulasi: 3 langkah, kamera menyala, master disetujui. */
+function trial() {
+  const s = seed(), core = createCore({ ...s, masters: [], cycles: [], pending: {}, operators: [] }), gl = core.get().users.find((u) => u.role === 'GL')
+  core.act(gl, 'importSteps', { jobId: 'panoramic', model: 'Avanza', name: 'Prepare Glass', file: 'uji.csv', use: true, steps: [1, 2, 3].map((n) => ({ name: `Langkah ${n}`, target: 1, hand: 'any' })) })
+  const id = core.act(gl, 'newMaster', { jobId: 'panoramic', model: 'Avanza', dur: 10 })
+  for (const k of [0, 1, 2]) core.act(gl, 'saveSeg', { id, k, patch: { s: k, e: k + 1, area: { x: 0.1 + k * 0.3, y: 0.1, w: 0.2, h: 0.2 } } })
+  core.act(gl, 'sendMaster', { id }); core.act(gl, 'approve', { id })
+  core.act(gl, 'selectModel', { jobId: 'panoramic', model: 'Avanza' })
+  let at = Date.now() - 300000
+  const bad = []
+  /** k: area yang dipegang, null berarti di luar. */
+  const play = (...plan) => { for (const [sec, k] of plan) for (let i = 0; i < sec * 10; i++) { at += 100; const p = k == null ? { x: 0.02, y: 0.9 } : { x: 0.2 + k * 0.3, y: 0.2 }; const r = core.ingest({ type: 'frame', jobId: 'panoramic', at, left: p, right: p }); if (r.bad) bad.push(...r.bad) } }
+  return { core, gl, play, bad }
+}
+test('dari titik tangan sampai riwayat: siklus benar OK, langkah terlewat NG dan minta klip', () => {
+  const { core, play, bad } = trial()
+  play([1, 0], [0.5, null], [1, 1], [0.5, null], [1, 2], [2, null])
+  play([1, 0], [1.5, null], [1, 2], [2, null])
+  assert.deepEqual(core.get().cycles.map((c) => c.steps.map((x) => x.res).join()), ['ok,ok,ok', 'ok,ng,ok'])
+  assert.deepEqual(bad.map((b) => [b.cycleId, b.i]), [[core.get().cycles[1].id, 1]])
+})
+test('siklus yang macet: lebih dari separuh jalan dinilai, selain itu dibuang dengan pemberitahuan', () => {
+  const a = trial()
+  a.play([1, 0], [65, null])
+  assert.equal(a.core.get().cycles.length, 0)
+  assert.equal(a.core.live.panoramic, undefined)
+  const b = trial()
+  b.play([1, 0], [0.5, null], [1, 1], [65, null])
+  assert.equal(b.core.get().cycles.at(-1).steps.map((x) => x.res).join(), 'ok,ok,ng')
+})
+test('operator manual dan tombol selesaikan atau batalkan siklus', () => {
+  const { core, gl, play } = trial()
+  core.act(gl, 'setOperator', { jobId: 'panoramic', name: 'Operator Uji', nik: '', shift: '' })
+  play([1, 0])
+  assert.ok(core.live.panoramic.operatorId)
+  core.act(gl, 'stopCycle', { jobId: 'panoramic', judge: false })
+  assert.equal(core.get().cycles.length, 0)
+  play([1, null], [1, 0])
+  core.act(gl, 'stopCycle', { jobId: 'panoramic', judge: true })
+  assert.equal(core.get().cycles.length, 1)
+  core.act(gl, 'setOperator', { jobId: 'panoramic', id: null })
+  assert.equal(core.get().operators.filter((o) => o.on).length, 0)
+  assert.throws(() => core.act(core.get().users.find((u) => u.role === 'Pemantau'), 'stopCycle', { jobId: 'panoramic' }), /./)
+})

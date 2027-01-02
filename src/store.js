@@ -1,19 +1,23 @@
 // Data untuk layar. Versi biasa membaca dari server. Versi pratinjau (mode pages) menjalankan inti yang sama di browser.
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { seed } from './data.js'
+import { seed, localSeed } from './data.js'
 import { createCore, compare, queueOf, openNg, findCycle } from './core.js'
 import { scope } from './logic.js'
 import { toast } from './nav.js'
 
 export { queueOf, openNg, findCycle }
 export const LOCAL = import.meta.env.MODE === 'pages'
-const KEY = 'qualitycheckai.v3'
+const KEY = 'qualitycheckai.v3', MODE = 'qualitycheckai.mode', REAL = 'data'
+/** Versi tanpa server punya dua mode: dipakai sungguhan dengan kamera perangkat ini, atau melihat data contoh. */
+const sample = LOCAL && (() => { try { return localStorage.getItem(MODE) === 'contoh' } catch { return false } })()
+export function switchMode(toSample) { try { localStorage.setItem(MODE, toSample ? 'contoh' : 'nyata') } catch { /* tanpa simpan */ } location.hash = ''; location.reload() }
 const LISTS = ['jobs', 'cameras', 'masters', 'cycles', 'operators', 'users', 'notifs', 'marks', 'versions']
 const idOf = (x) => x.id ?? x.jobId
 
 let state = null // null berarti belum masuk atau belum tersambung
-let session = { ready: LOCAL, user: null, online: true, demo: LOCAL }
+let session = { ready: sample, user: null, online: true, demo: sample }
 let skew = 0
+const mem = {}
 export const live = {}
 const subs = new Set()
 const emit = () => subs.forEach((f) => f())
@@ -92,19 +96,27 @@ async function enter() {
 let core
 /** Layar hanya memegang data di area pengguna yang masuk. */
 const show = (userId = state?.userId) => { const all = core.get(); state = { ...scope(all.users.find((u) => u.id === userId), all), userId } }
-const keepLocal = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...core.get(), userId: state.userId })) } catch { /* tetap jalan tanpa simpan */ } }
-if (LOCAL) {
-  let s
-  try { s = JSON.parse(localStorage.getItem(KEY)) } catch { /* penyimpanan tidak tersedia */ }
-  core = createCore(s?.v === 1 ? s : seed(), {
-    simulate: true,
+const keepSample = () => { try { localStorage.setItem(KEY, JSON.stringify({ ...core.get(), userId: state.userId })) } catch { /* tetap jalan tanpa simpan */ } }
+let saveAt = null, warned = false
+/** Data sungguhan disimpan di IndexedDB, karena localStorage terlalu kecil untuk riwayat panjang. */
+const keepReal = () => { if (saveAt) return; saveAt = setTimeout(async () => { saveAt = null; if (!(await putFile(REAL, { ...core.get(), userId: state.userId })) && !warned) { warned = true; toast('Data tidak bisa disimpan di browser ini. Jangan pakai mode penyamaran.') } }, 300) }
+const keepLocal = () => (sample ? keepSample() : keepReal())
+const start = (s) => {
+  core = createCore(s?.v === 1 ? s : sample ? seed() : localSeed(), {
+    simulate: sample,
     onChange: () => { show(); keepLocal(); emit() },
-    onLive: (jobId, L) => { if (L) live[jobId] = L; else delete live[jobId] },
+    onLive: (jobId, L) => { if (L) live[jobId] = L; else delete live[jobId]; if (!sample) emit() },
   })
   show(s?.userId || null)
-  setInterval(() => { if (me()) core.advance() }, 100)
+  setInterval(() => { if (me() || !sample) core.advance() }, sample ? 100 : 2000)
   setInterval(() => { if (me()) core.checkReminders() }, 5000)
-} else enter().catch(() => setSession({ ready: true }))
+}
+if (sample) { let s; try { s = JSON.parse(localStorage.getItem(KEY)) } catch { /* penyimpanan tidak tersedia */ } start(s) } else if (LOCAL) getFile(REAL).then((s) => {
+  // kamera selalu mati sampai dinyalakan di perangkat ini
+  start(s && { ...s, cameras: s.cameras.map((c) => ({ ...c, on: false })) })
+  navigator.storage?.persist?.().catch(() => {})
+  setSession({ ready: true })
+}) ; else enter().catch(() => setSession({ ready: true }))
 
 export const login = async (username, password) => { await api('POST', 'login', { username, password }); await enter() }
 export const loginLocal = (id) => { show(id); keepLocal(); emit() }
@@ -162,10 +174,12 @@ export const setCamera = (id, p) => act('setCamera', { id, ...p })
 export const demoSwap = (jobId) => act('demoSwap', { jobId })
 export const saveUser = (u) => act('saveUser', u)
 export const saveRules = (r) => act('saveRules', r)
+export const setOperator = (p) => act('setOperator', p)
+export const stopCycle = (jobId, judge) => act('stopCycle', { jobId, judge })
 export const setTrial = (jobId, model, used) => act('setTrial', { jobId, model, used })
 export const readNotifs = (id) => act('readNotifs', { id })
 export async function resetData() {
-  if (LOCAL) { const s = seed(); for (const k in live) delete live[k]; core.reset(s); show(); keepLocal(); emit(); return true }
+  if (LOCAL) { const s = sample ? seed() : localSeed(); for (const k in live) delete live[k]; core.reset(s); show(); keepLocal(); emit(); return true }
   try { await api('POST', 'reset', {}); return true } catch (e) { toast(e.message); return false }
 }
 
@@ -198,13 +212,18 @@ export function useCompare() {
 }
 
 /* ---------- Rekaman video ---------- */
-const mem = {}
-const idb = () => new Promise((ok, no) => {
+function idb() { return new Promise((ok, no) => {
   const r = indexedDB.open('qualitycheckai', 1)
   r.onupgradeneeded = () => r.result.createObjectStore('video')
   r.onsuccess = () => ok(r.result)
   r.onerror = () => no(r.error)
-})
+}) }
+async function putFile(id, v) {
+  try { const d = await idb(), t = d.transaction('video', 'readwrite'); t.objectStore('video').put(v, id); return await new Promise((ok) => { t.oncomplete = () => ok(true); t.onerror = t.onabort = () => ok(false) }) } catch { return false }
+}
+async function getFile(id) {
+  try { const d = await idb(); return await new Promise((ok) => { const r = d.transaction('video').objectStore('video').get(id); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null) }) } catch { return null }
+}
 export async function putVideo(id, blob) {
   if (!LOCAL) {
     const r = await fetch('/api/video/' + id, { method: 'PUT', headers: { 'content-type': blob.type }, body: blob }).catch(() => null)
@@ -212,7 +231,7 @@ export async function putVideo(id, blob) {
     return true
   }
   mem[id] = blob
-  try { const d = await idb(); d.transaction('video', 'readwrite').objectStore('video').put(blob, id) } catch { /* tetap ada di memori */ }
+  await putFile(id, blob)
   return true
 }
 async function dropFile(id) {
@@ -239,9 +258,58 @@ export async function getVideo(id) {
     const r = await fetch('/api/video/' + id).catch(() => null)
     return r?.ok ? r.blob() : null
   }
-  if (mem[id]) return mem[id]
-  try {
-    const d = await idb()
-    return await new Promise((ok) => { const r = d.transaction('video').objectStore('video').get(id); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null) })
-  } catch { return null }
+  return mem[id] || getFile(id)
+}
+
+/* ---------- Kamera perangkat ---------- */
+export const peek = () => state
+/** Ada langkah di master aktif yang menunggu objek terlihat. */
+export const objectsFor = (s, jobId) => s.masters.some((m) => m.jobId === jobId && m.status === 'approved' && m.segs.some((g) => g.when === 'objek'))
+const station = Math.random().toString(36).slice(2)
+/** Mengirim titik tangan. Hasil: { idle?, bad?, stop? }. stop berarti perangkat ini harus berhenti. */
+export async function sendFrames(id, frames) {
+  if (!LOCAL) { try { return await api('POST', 'frames', { id, station, frames }) } catch (e) { if (e.code && e.code < 500) return { stop: e.message }; throw e } }
+  const jobId = core.get().cameras.find((c) => c.id === id)?.jobId, out = { bad: [] }
+  if (!jobId) return { idle: 'Kamera belum dipasangkan ke job' }
+  for (const f of frames) { const r = core.ingest({ type: 'frame', jobId, ...f }); out.idle = r.idle; if (r.bad) out.bad.push(...r.bad) }
+  return out
+}
+export async function cameraOn(id, on) { if (LOCAL) core?.setOn(id, on); else if (!on) await api('POST', 'frames', { id, station, off: true }).catch(() => {}) }
+export const cameraShift = (id, moved) => (LOCAL ? core.setShift(id, moved) : api('POST', 'frames', { id, station, moved }).catch(() => {}))
+let sending = 0
+/** Gambar untuk layar lain yang sedang memantau. */
+export function sendPicture(id, blob, pose) {
+  if (LOCAL || Date.now() - sending < 350) return
+  sending = Date.now()
+  fetch(`/api/picture/${id}?station=${station}`, { method: 'PUT', headers: { 'content-type': 'image/jpeg', 'x-pose': JSON.stringify(pose || null) }, body: blob }).catch(() => {})
+}
+export async function getPicture(id) {
+  const r = await fetch('/api/picture/' + id).catch(() => null)
+  return r?.status === 200 ? { blob: await r.blob(), pose: JSON.parse(r.headers.get('x-pose') || 'null') } : null
+}
+const KLIP = 'qualitycheckai.klip', clipKey = (c, i) => `klip-${c}-${i}`
+export async function putClip(cycleId, i, blob) {
+  const k = clipKey(cycleId, i)
+  if (!LOCAL) { await fetch(`/api/clip/${cycleId}/${i}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: blob }).catch(() => {}); window.dispatchEvent(new Event('klip')); return }
+  await putFile(k, blob)
+  // hanya klip terbaru yang disimpan di browser
+  try { const l = [...(JSON.parse(localStorage.getItem(KLIP)) || []).filter((x) => x !== k), k]; for (const x of l.splice(0, Math.max(0, l.length - 200))) dropFile(x); localStorage.setItem(KLIP, JSON.stringify(l)) } catch { /* tanpa batas */ }
+  window.dispatchEvent(new Event('klip'))
+}
+export async function getClip(cycleId, i) {
+  if (LOCAL) return getFile(clipKey(cycleId, i))
+  const r = await fetch(`/api/clip/${cycleId}/${i}`).catch(() => null)
+  return r?.status === 200 ? r.blob() : null
+}
+export async function putRef(id, blob) {
+  if (LOCAL) { if (!(await putFile('acuan-' + id, blob))) { toast('Foto acuan tidak bisa disimpan di browser ini.'); return false } } else {
+    const r = await fetch('/api/ref/' + id, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: blob }).catch(() => null)
+    if (!r?.ok) { toast((await r?.json().catch(() => null))?.error || 'Foto acuan gagal dikirim.'); return false }
+  }
+  return act('setCamera', { id, ref: true })
+}
+export async function getRef(id) {
+  if (LOCAL) return getFile('acuan-' + id)
+  const r = await fetch('/api/ref/' + id).catch(() => null)
+  return r?.status === 200 ? r.blob() : null
 }

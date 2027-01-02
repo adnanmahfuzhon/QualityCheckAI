@@ -173,11 +173,23 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
   }
 
   /** Satu gambar dari program AI: titik tangan dan kotak objek. Pindah langkah ditentukan aturan di tracker.js. */
+  /** Siklus yang macet: operator pergi, atau langkah terakhir tidak terlihat. Lebih dari separuh jalan dinilai, selain itu dibuang. */
+  function stall(job, at) {
+    const L = live[job.id]
+    if (!L || L.done || simulate) return
+    const moved = Math.max(L.stepStart, L.pause || 0, L.steps.at(-1)?.at || 0), wait = Math.max(state.rules.stallSec, 3 * (L.segs[Math.min(L.steps.length, L.segs.length - 1)]?.target || 0))
+    if (at - moved < wait * 1000) return
+    if (L.steps.length >= L.segs.length / 2) { ingest({ type: 'end', jobId: job.id, at: moved }); return }
+    drop(job.id)
+    set((s) => ({ notifs: addNotif(s, { kind: 'off', jobId: job.id, title: `Siklus ${L.no} tidak dinilai`, text: `${job.name}. Terhenti di langkah ${L.steps.length + 1} selama ${Math.round(wait)} detik.`, to: '/live/' + job.id }) }))
+  }
   function frame(job, e, at) {
     const pt = (p) => (p == null ? null : { x: num(p.x, 'Titik tangan', -1, 2), y: num(p.y, 'Titik tangan', -1, 2) })
     if (e.objects != null && (!Array.isArray(e.objects) || e.objects.length > 200)) fail('Maksimal 200 objek per gambar.')
     const byName = new Map(state.labels.map((l) => [l.name.toLowerCase(), l.id]))
     const f = { at, left: pt(e.left), right: pt(e.right), objects: (e.objects || []).map((o) => ({ label: byName.get(String(o?.label).toLowerCase()), ...Object.fromEntries(['x', 'y', 'w', 'h'].map((k) => [k, num(o?.[k], 'Kotak objek', -1, 2)])) })) }
+    const had = live[job.id]?.steps.length || 0, was = live[job.id]?.id
+    stall(job, at)
     const L = live[job.id], T = trackers[job.id]
     if (!T || (T.cycle && (T.cycle !== L?.id || L.done)) || (!T.cycle && T.model !== modelNow(state, job.id))) {
       const r = readiness(state, job.id, modelNow(state, job.id))
@@ -187,14 +199,17 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     const X = trackers[job.id], out = X.run.frame(f)
     if (live[job.id] && !live[job.id].done) live[job.id].seen = Date.now()
     for (const ev of out) { const r = ingest({ ...ev, jobId: job.id, at: Math.max(at, Date.now() - 590000) }); if (ev.type === 'start') X.cycle = r.cycleId }
-    return { ok: true, step: live[job.id] && !live[job.id].done ? live[job.id].i + 1 : null, events: out.map((x) => x.type) }
+    const N = live[job.id], bad = []
+    // langkah yang baru dinilai tidak OK, supaya perangkat kamera menyimpan klipnya
+    if (N) for (let i = N.id === was ? had : 0; i < N.steps.length; i++) if (N.steps[i].res !== 'ok') bad.push({ cycleId: N.id, i, from: N.steps[i].at - Math.max(N.steps[i].dur, 3) * 1000 - 1000, to: N.steps[i].at + 500 })
+    return { ok: true, step: N && !N.done ? N.i + 1 : null, events: out.map((x) => x.type), ...(bad.length && { bad }) }
   }
 
   /**
    * Penugasan operator dari Henkaten Board, satu baris per job: { jobId, nik, name, shift? }. nik kosong berarti tidak ada operator.
    * Job yang tidak disebut tidak berubah. Siklus yang sedang berjalan tetap atas nama operator yang memulainya.
    */
-  function assign(rows) {
+  function assign(rows, by = null) {
     if (!Array.isArray(rows) || !rows.length || rows.length > 500) fail('Kirim 1 sampai 500 baris penugasan.')
     const list = rows.map((r) => {
       const jobId = jobOf(r?.jobId).id
@@ -214,8 +229,8 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     })
     for (const r of byNik.values()) next.push({ id: uid('o'), nik: r.nik, name: r.name, shift: r.shift || '-', jobId: r.jobId, on: true, since: at })
     const on = (l, id) => l.find((o) => o.on && o.jobId === id)
-    const changes = state.jobs.map((j) => [j.id, on(old, j.id), on(next, j.id)]).filter(([, a, b]) => a?.id !== b?.id).map(([jobId, a, b]) => ({ id: uid('g'), at, jobId, from: a?.name || null, to: b?.name || null }))
-    set((s) => ({ operators: next, henkaten: { at, changes: [...changes, ...s.henkaten.changes].slice(0, 50) } }))
+    const changes = state.jobs.map((j) => [j.id, on(old, j.id), on(next, j.id)]).filter(([, a, b]) => a?.id !== b?.id).map(([jobId, a, b]) => ({ id: uid('g'), at, jobId, from: a?.name || null, to: b?.name || null, ...(by && { by }) }))
+    set((s) => ({ operators: next, henkaten: { ...s.henkaten, ...(by ? {} : { at }), changes: [...changes, ...s.henkaten.changes].slice(0, 50) } }))
     return { ok: true, changed: changes.length }
   }
 
@@ -328,8 +343,9 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
       if (patch.hand !== undefined) p.hand = oneOf(patch.hand, Object.keys(HANDS), 'Tangan')
       if (patch.minSec !== undefined) p.minSec = num(patch.minSec, 'Waktu minimal', 0.1, 600)
       if (patch.target !== undefined) p.target = num(patch.target, 'Target waktu', 0.5, 3600)
-      if (patch.when !== undefined) p.when = oneOf(patch.when, ['tangan', 'objek', 'urut'], 'Pemicu')
-      if (patch.obj !== undefined) p.obj = oneOf(patch.obj, state.labels.map((l) => l.id), 'Objek')
+      if (patch.when != null) p.when = oneOf(patch.when, ['tangan', 'objek', 'urut'], 'Pemicu')
+      if (patch.obj != null) p.obj = oneOf(patch.obj, state.labels.map((l) => l.id), 'Objek')
+      if (patch.area === null) p.area = null
       if (patch.area) p.area = Object.fromEntries(['x', 'y', 'w', 'h'].map((a) => [a, num(patch.area[a], 'Area kerja', 0, 1)]))
       upMaster(id, { segs: m.segs.map((g, n) => (n === k ? { ...g, ...p } : g)) })
     }],
@@ -421,14 +437,14 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     setCamera: ['atur', (u, { id, url, ref, on }) => {
       const p = {}
       if (url !== undefined) p.url = text(url, 'Alamat kamera', 500)
-      if (ref) p.ref = { at: Date.now(), by: u.name }
+      if (ref) { p.ref = { at: Date.now(), by: u.name }; p.moved = false }
       if (on !== undefined) p.on = !!on
       setCam(id, p)
     }],
     // Mapping kamera x job x model AI
     saveMap: ['atur', (u, { id, name, url, jobId, aiId }) => {
       const was = id && (state.cameras.find((c) => c.id === id) || fail('Kamera tidak ditemukan.', 404))
-      const v = { name: text(name, 'Nama kamera', 60), url: text(url, 'Alamat kamera', 500), jobId: jobId ? jobOf(jobId).id : null, aiId: oneOf(aiId, ['bawaan', ...state.detectors.map((d) => d.id)], 'Model AI') }
+      const v = { name: text(name, 'Nama kamera', 60), url: text(url || 'perangkat', 'Alamat kamera', 500), jobId: jobId ? jobOf(jobId).id : null, aiId: oneOf(aiId, ['bawaan', ...state.detectors.map((d) => d.id)], 'Model AI') }
       const other = state.cameras.find((c) => c.id !== id && c.name.toLowerCase() === v.name.toLowerCase()), busy = v.jobId && state.cameras.find((c) => c.id !== id && c.jobId === v.jobId)
       if (other) fail('Nama kamera ini sudah dipakai.', 409)
       if (busy) fail(`Job ini sudah memakai ${busy.name}. Lepas dulu dari kamera itu.`, 409)
@@ -455,6 +471,20 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
       set((s) => ({ areas: s.areas.filter((a) => a.id !== id) }))
     }],
     // hanya untuk mode contoh, meniru pergantian operator di Henkaten Board
+    // Dipakai selama Henkaten belum tersambung. Sesudah tersambung, kiriman Henkaten yang berlaku.
+    setOperator: ['anotasi', (u, { jobId, id, name, nik, shift }) => {
+      if (id === null) { assign([{ jobId, nik: null }], u.name); return null }
+      const o = id ? state.operators.find((x) => x.id === id) || fail('Operator tidak ditemukan.', 404) : { nik: nik || uid('M'), name, shift }
+      assign([{ jobId, nik: o.nik, name: o.name, shift: o.shift }], u.name)
+      return o.name
+    }],
+    stopCycle: ['anotasi', (u, { jobId, judge }) => {
+      const L = live[jobOf(jobId).id]
+      if (simulate) fail('Tidak tersedia di mode contoh.', 403)
+      if (!L || L.done) fail('Tidak ada siklus yang berjalan.', 409)
+      delete trackers[jobId]
+      if (judge) ingest({ type: 'end', jobId }); else drop(jobId)
+    }],
     demoSwap: ['anotasi', (u, { jobId }) => {
       if (!simulate) fail('Hanya tersedia di mode contoh.', 403)
       const o = state.operators.find((x) => !x.on && x.jobId === jobOf(jobId).id) || fail('Tidak ada operator pengganti di data contoh.', 409)
@@ -475,7 +505,7 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
       return v.id
     }],
     saveRules: ['atur', (u, r) => {
-      const v = { ...state.rules, minSec: num(r.minSec, 'Waktu minimal', 0.1, 600), margin: num(r.margin, 'Kelonggaran area', 0, 50), hidden: oneOf(r.hidden, ['cek', 'ng'], 'Pilihan'), remindMin: num(r.remindMin, 'Waktu pengingat', 1, 1440), escalateMin: num(r.escalateMin, 'Waktu naik ke SH', 1, 1440), leaveSec: num(r.leaveSec, 'Jeda keluar area', 0.1, 60), skipSec: num(r.skipSec, 'Jeda langkah terlewat', 0.1, 60) }
+      const v = { ...state.rules, minSec: num(r.minSec, 'Waktu minimal', 0.1, 600), margin: num(r.margin, 'Kelonggaran area', 0, 50), hidden: oneOf(r.hidden, ['cek', 'ng'], 'Pilihan'), remindMin: num(r.remindMin, 'Waktu pengingat', 1, 1440), escalateMin: num(r.escalateMin, 'Waktu naik ke SH', 1, 1440), leaveSec: num(r.leaveSec, 'Jeda keluar area', 0.1, 60), skipSec: num(r.skipSec, 'Jeda langkah terlewat', 0.1, 60), stallSec: num(r.stallSec ?? state.rules.stallSec, 'Batas siklus terhenti', 10, 3600) }
       if (v.escalateMin <= v.remindMin) fail('Waktu naik ke SH harus lebih lama dari waktu pengingat GL.')
       set(() => ({ rules: v }))
     }],
@@ -493,5 +523,14 @@ export function createCore(initial, { onChange = () => {}, onLive = () => {}, si
     return a[1](user, x)
   }
 
-  return { get: () => state, live, act, advance, ingest, assign, receive, checkReminders, upMaster, touchUser: (id) => set((s) => ({ users: s.users.map((u) => (u.id === id ? { ...u, last: Date.now() } : u)) })), reset(s) { for (const k in live) delete live[k]; for (const k in trackers) delete trackers[k]; state = migrate({ ...s, pending: {} }, simulate) }, addDetector: (d) => { const id = uid('ai'); set((s) => ({ detectors: [...s.detectors, { id, at: Date.now(), ...d }] })); return id }, sees }
+  /** Perangkat kamera mulai atau berhenti mengirim gambar. */
+  const setOn = (id, on) => { const c = state.cameras.find((x) => x.id === id); if (c && c.on !== on) setCam(id, { on }) }
+  /** Kamera bergeser dari foto acuan. Hanya pemberitahuan, penilaian tetap jalan. */
+  function setShift(id, moved) {
+    const c = state.cameras.find((x) => x.id === id)
+    if (!c || !!c.moved === moved) return
+    setCam(id, { moved })
+    if (moved) set((s) => ({ notifs: addNotif(s, { kind: 'off', jobId: c.jobId, title: `${c.name} bergeser`, text: 'Gambar tidak lagi sama dengan foto acuan. Luruskan kamera supaya area kerja tetap tepat.', to: `/posisi/${id}` }) }))
+  }
+  return { setOn, setShift, get: () => state, live, act, advance, ingest, assign, receive, checkReminders, upMaster, touchUser: (id) => set((s) => ({ users: s.users.map((u) => (u.id === id ? { ...u, last: Date.now() } : u)) })), reset(s) { for (const k in live) delete live[k]; for (const k in trackers) delete trackers[k]; state = migrate({ ...s, pending: {} }, simulate) }, addDetector: (d) => { const id = uid('ai'); set((s) => ({ detectors: [...s.detectors, { id, at: Date.now(), ...d }] })); return id }, sees }
 }

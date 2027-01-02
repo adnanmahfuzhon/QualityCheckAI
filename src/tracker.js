@@ -13,21 +13,25 @@ const HAND = { both: ['left', 'right'], any: ['left', 'right'], left: ['left'], 
  * - Siklus mulai saat pemicu langkah 1 terpenuhi.
  * - Langkah mulai saat pemicunya terpenuhi: tangan masuk area kerja, objek tertentu ada di area kerja, atau langsung sesudah langkah sebelumnya.
  * - Langkah selesai saat tangan sudah cukup lama di area dan (a) keluar area selama leaveSec, atau (b) langkah berikutnya mulai.
- * - Kalau langkah yang lebih jauh terdeteksi selama skipSec, langkah di antaranya dianggap terlewat.
+ * - Kalau langkah yang lebih jauh terdeteksi selama skipSec (atau 60% target kalau langkahnya singkat), langkah di antaranya dianggap terlewat.
+ * - Kalau operator kembali ke area langkah 1 sesudah langkah yang lebih jauh terlihat, siklus ditutup dan yang belum terlihat dianggap terlewat.
  */
 export function createTracker(segs, rules) {
-  let i = -1, n = 0, last = null, began = 0, out = 0, far = -1, farSec = 0, obs = null
+  let i = -1, n = 0, last = null, began = 0, out = 0, far = -1, farSec = 0, farOut = 0, obs = null, seen = null, back = 0
   const inside = (g, p) => !!p && !!g.area && inArea(p, g.area, rules.margin)
   const hands = (g, f) => HAND[g.hand].some((h) => inside(g, f[h]))
   const objek = (g, f) => (f.objects || []).some((o) => o.label === g.obj && inside(g, { x: o.x + o.w / 2, y: o.y + o.h / 2 }))
   const hit = (g, f) => (g.when === 'objek' ? objek(g, f) : g.when === 'urut' ? false : hands(g, f))
+  /** Lama minimal supaya kehadiran di area dianggap sungguhan, bukan hanya lewat. Langkah singkat tidak menunggu sampai skipSec. */
+  const real = (g) => Math.min(rules.skipSec, Math.max(g.minSec, g.target * 0.6))
   const enough = () => { const g = segs[i], l = obs.left >= g.minSec, r = obs.right >= g.minSec; return g.hand === 'both' ? l && r : g.hand === 'any' ? l || r : g.hand === 'left' ? l : r }
 
   function frame(f) {
     const ev = [], dt = last == null ? 0 : Math.min(1, Math.max(0, (f.at - last) / 1000))
     last = f.at
     if (n >= segs.length) return ev
-    const begin = (k) => { i = k; began = f.at; out = 0; far = -1; farSec = 0; obs = { left: 0, right: 0, hiddenLeft: 0, hiddenRight: 0 }; ev.push({ type: 'step', step: k + 1 }) }
+    // waktu yang sudah terlihat sebelum langkah ini diakui ikut dihitung
+    const begin = (k) => { const s = seen?.k === k ? seen : null; i = k; back = 0; if (seen && seen.k <= k) seen = null; began = f.at - (s ? s.sec * 1000 : 0); out = 0; far = -1; farSec = 0; obs = { left: s?.left || 0, right: s?.right || 0, hiddenLeft: 0, hiddenRight: 0 }; ev.push({ type: 'step', step: k + 1 }) }
     const finish = () => {
       ev.push({ type: 'step-end', step: i + 1, dur: +((f.at - began) / 1000).toFixed(2), obs: Object.fromEntries(Object.entries(obs).map(([k, v]) => [k, +v.toFixed(2)])) })
       n = i + 1; i = -1; far = -1; farSec = 0
@@ -37,10 +41,30 @@ export function createTracker(segs, rules) {
     /** Langkah lebih jauh yang sudah terdeteksi cukup lama. */
     const ahead = (from) => {
       const k = segs.findIndex((g, x) => x >= from && hit(g, f))
-      if (k < 0) { far = -1; farSec = 0; return -1 }
-      farSec = k === far ? farSec + dt : 0
+      // satu dua gambar yang tidak terbaca tidak mengulang hitungan
+      if (k < 0) { farOut += dt; if (farOut > 0.4) { far = -1; farSec = 0 } return -1 }
+      farSec = k === far ? farSec + dt + (farOut <= 0.4 ? farOut : 0) : 0
+      farOut = 0
       far = k
-      return farSec >= rules.skipSec ? k : -1
+      if (!seen || k > seen.k) seen = { k, left: 0, right: 0, at: f.at, sec: 0 }
+      if (k === seen.k) { seen.sec += dt; for (const h of ['left', 'right']) if (inside(segs[k], f[h])) seen[h] += dt }
+      return farSec >= real(segs[k]) ? k : -1
+    }
+    /**
+     * Operator sudah kembali ke langkah 1 padahal siklus ini belum ditutup: mobil berikutnya sudah dikerjakan.
+     * Hanya dipakai kalau langkah yang lebih jauh sempat terlihat, supaya pengulangan kerja biasa tidak memotong siklus.
+     */
+    const again = (from) => {
+      const other = segs.some((g, x) => x >= from && hit(g, f))
+      back = hands(segs[0], f) && !other && from > 0 ? back + dt : 0
+      if (back < real(segs[0])) return false
+      const far = seen && seen.k >= from && seen.sec >= segs[seen.k].minSec
+      if (!far && i !== segs.length - 1) return false
+      if (i >= 0) ev.push({ type: 'step-end', step: i + 1, dur: 0, obs: Object.fromEntries(Object.entries(obs).map(([k, v]) => [k, +v.toFixed(2)])) })
+      if (far) ev.push({ type: 'step', step: seen.k + 1 }, { type: 'step-end', step: seen.k + 1, dur: +seen.sec.toFixed(2), obs: { left: +seen.left.toFixed(2), right: +seen.right.toFixed(2), hiddenLeft: 0, hiddenRight: 0 } })
+      ev.push({ type: 'end' })
+      n = segs.length; i = -1
+      return true
     }
 
     if (i < 0) {
@@ -48,6 +72,7 @@ export function createTracker(segs, rules) {
       if (n === 0) return ev // siklus hanya dimulai dari langkah 1
       const k = ahead(n + 1)
       if (k >= 0) begin(k)
+      else again(n)
       return ev
     }
     const g = segs[i]
@@ -61,7 +86,7 @@ export function createTracker(segs, rules) {
       if (out >= rules.leaveSec) finish()
       return ev
     }
-    if (!here) { const k = ahead(i + 1); if (k >= 0) { finish(); if (k >= n && n < segs.length && i !== k) begin(k) } }
+    if (!here) { const k = ahead(i + 1); if (k >= 0) { finish(); if (k >= n && n < segs.length && i !== k) begin(k) } else again(i + 1) }
     return ev
   }
   return { frame }

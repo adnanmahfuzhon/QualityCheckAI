@@ -3,6 +3,8 @@ import img from './assets/kamera-contoh.jpg'
 export const SAMPLE = img
 
 const P = {
+  urung: 'M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3', ulang: 'M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3', bantu: 'M9 9a3 3 0 115 2.2c-1.2.9-2 1.4-2 2.8M12 18v.01',
+  putar: 'M7 4l13 8-13 8z', jeda: 'M8 5v14M16 5v14',
   live: 'M4.9 19.1C1 15.2 1 8.8 4.9 4.9M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5M19.1 4.9C23 8.8 23 15.1 19.1 19M12 11.5v1',
   grid: 'M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z',
   putus: 'M21 11v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11M9 11l3 3L22 4',
@@ -72,19 +74,24 @@ export function Modal({ title, onClose, children, wide }) {
   )
 }
 
-const HC = { ok: 'var(--ok)', cek: 'var(--cek)', ng: 'var(--ng)' }
+/** Mode contoh memakai gambar contoh. Mode sungguhan tidak pernah menampilkannya. */
+export const look = { sample: true }
+const LINES = [[0, 1], [0, 2], [2, 4], [1, 3], [3, 5], [0, 6], [1, 7], [6, 7]]
+const HC = { off: '#fff', ok: 'var(--ok)', cek: 'var(--cek)', ng: 'var(--ng)' }
 /** Gambar kamera dengan titik tubuh, area kerja, dan area berikutnya. Area dalam 0..1. */
-export function Camera({ area, next, left = 'ok', right = 'ok', person, skeleton = true, src, children, label, className = '', ...p }) {
+export function Camera({ area, next, left = 'ok', right = 'ok', person, skeleton = true, src, pose, empty = 'Tidak ada gambar kamera', children, label, className = '', ...p }) {
   // tangan kiri operator ada di sisi kanan gambar karena menghadap kamera
   const box = (a, cls) => <rect className={cls} x={a.x * 960} y={a.y * 540} width={a.w * 960} height={a.h * 540} rx="6" />
+  const real = !look.sample || pose !== undefined
   return (
     <div className={`cam ${className}`} role="img" aria-label={label || 'Gambar kamera'} {...p}>
-      {src || <img src={img} alt="" draggable="false" />}
+      {src || (real ? <div className="none"><b>{empty}</b></div> : <img src={img} alt="" draggable="false" />)}
       <svg viewBox="0 0 960 540" preserveAspectRatio="none">
-        {person && <rect className="person" x="196" y="22" width="326" height="282" />}
+        {person && !real && <rect className="person" x="196" y="22" width="326" height="282" />}
         {next && box(next, 'next')}
         {area && box(area, 'area')}
-        {skeleton && <g><path className="bone" d="M270 255L248 185L268 112L400 110L430 155L472 214M334 111V215" />{[[268, 112], [400, 110], [248, 185], [430, 155]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="7" fill="#fff" />)}
+        {pose && <g>{pose.b && LINES.map(([a, b]) => pose.b[a] && pose.b[b] && <path key={`${a}${b}`} className="bone" d={`M${pose.b[a][0] * 960} ${pose.b[a][1] * 540}L${pose.b[b][0] * 960} ${pose.b[b][1] * 540}`} />)}{[[pose.l, left], [pose.r, right]].map(([p, k], i) => p && <circle key={i} className="hand" cx={p[0] * 960} cy={p[1] * 540} r="11" fill={HC[k]} />)}</g>}
+        {skeleton && !real && <g><path className="bone" d="M270 255L248 185L268 112L400 110L430 155L472 214M334 111V215" />{[[268, 112], [400, 110], [248, 185], [430, 155]].map(([x, y]) => <circle key={x} cx={x} cy={y} r="7" fill="#fff" />)}
           <circle className="hand" cx="270" cy="255" r="11" fill={HC[right]} /><circle className="hand" cx="472" cy="214" r="11" fill={HC[left]} /></g>}
       </svg>
       {children}

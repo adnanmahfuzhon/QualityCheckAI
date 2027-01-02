@@ -45,3 +45,20 @@ test('tangan hilang dicatat, bukan dianggap di luar', () => {
   assert.ok(r[2].obs.hiddenLeft > 1.5)
 })
 test('area berurutan yang hampir sama ditandai', () => assert.deepEqual(sameArea([seg(0), seg(0), seg(1), seg(1, { when: 'objek' })]), [1]))
+test('langkah singkat tetap terhitung terlewat walau kurang dari skipSec', () => {
+  const s = [seg(0), seg(1), seg(2, { target: 1 })]
+  assert.equal(names(run(s, [[2, 0], [2, null], [1, 2], [2, null]])), 'start step1 step-end1 step3 step-end3 end')
+})
+test('operator kembali ke langkah 1: siklus lama ditutup, yang terlewat tetap ketahuan', () => {
+  const r = run([seg(0), seg(1), seg(2)], [[2, 0], [2, null], [0.9, 2], [2, null], [2, 0]])
+  assert.equal(names(r), 'start step1 step-end1 step3 step-end3 end')
+  assert.ok(r[4].obs.left > 0.5)
+})
+test('mengulang langkah 1 tidak memotong siklus kalau langkah lebih jauh belum terlihat', () => {
+  assert.equal(names(run([seg(0), seg(1), seg(2)], [[2, 0], [2, null], [3, 0], [1, null], [2, 1]])), 'start step1 step-end1 step2')
+})
+test('langkah terakhir tidak selesai lalu operator mulai lagi: siklus ditutup, bukan disambung ke mobil berikutnya', () => {
+  const r = run([seg(0), seg(1)], [[2, 0], [2, null], [0.3, 1], [1.5, null], [2, 0]])
+  assert.equal(names(r), 'start step1 step-end1 step2 step-end2 end')
+  assert.ok(r[4].obs.left < 0.5)
+})

@@ -140,3 +140,33 @@ test('percobaan login berulang dibatasi', async () => {
   for (let i = 0; i < 8; i++) code = (await call('POST', 'login', { username: 'arif', password: 'x' })).code
   assert.equal(code, 429)
 })
+
+test('kamera perangkat: satu perangkat per kamera, gambar dan foto acuan dijaga hak akses', async () => {
+  await app.close()
+  const d2 = mkdtempSync(path.join(tmpdir(), 'qcai-nyata-'))
+  await start({ dataDir: d2, demo: false, password: 'awal-12345' })
+  try {
+    let ad = await login('admin', 'awal-12345')
+    await call('POST', 'password', { old: 'awal-12345', next: PW }, ad)
+    ad = await login('admin')
+    await act(ad, 'saveMap', { jobId: 'panoramic', name: 'Kamera uji', aiId: 'bawaan' })
+    const cam = (await firstEvent(ad)).state.cameras[0]
+    assert.equal(cam.on, false)
+    const frames = (station, x = {}) => call('POST', 'frames', { id: cam.id, station, frames: [], ...x }, ad)
+    assert.equal((await call('POST', 'frames', { id: cam.id, station: 'perangkat1', frames: [] })).code, 401)
+    assert.equal((await frames('perangkat1')).code, 200)
+    assert.equal((await frames('perangkat2')).code, 409)
+    const put = (p, type = 'image/jpeg', h = {}) => fetch(`${U}/api/${p}`, { method: 'PUT', headers: { cookie: ad, 'content-type': type, ...h }, body: 'jpg' })
+    assert.equal((await put(`picture/${cam.id}?station=perangkat2`)).status, 409)
+    assert.equal((await put(`picture/${cam.id}?station=perangkat1`, 'image/jpeg', { 'x-pose': '{"l":[0.1,0.2]}' })).status, 200)
+    const r = await fetch(`${U}/api/picture/${cam.id}`, { headers: { cookie: ad } })
+    assert.equal(r.headers.get('x-pose'), '{"l":[0.1,0.2]}')
+    assert.equal(await r.text(), 'jpg')
+    assert.equal((await fetch(`${U}/api/picture/${cam.id}`)).status, 401)
+    assert.equal((await put(`ref/${cam.id}`, 'text/html')).status, 415)
+    assert.equal((await put(`ref/${cam.id}`)).status, 200)
+    assert.equal((await put('clip/tidakada/0', 'application/octet-stream')).status, 404)
+    assert.equal((await frames('perangkat1', { off: true })).code, 200)
+    assert.equal((await frames('perangkat2')).code, 200)
+  } finally { await app.close(); rmSync(d2, { recursive: true }); await start() }
+})

@@ -150,3 +150,6 @@ export const emptySeed = () => ({
   v: 1, rules: DEFAULT_RULES, jobs: JOBS, models: MODELS, cameras: [], masters: [], labels: LABELS, marks: [], cycles: [], trial: {}, operators: [], henkaten: { at: null, changes: [] }, users: [], notifs: [], remind: {}, counter: {},
   select: Object.fromEntries(JOBS.map((j) => [j.id, 'auto'])),
 })
+
+/** Isi awal versi tanpa server: satu perangkat dipakai bergantian, jadi pengguna dipilih tanpa kata sandi. */
+export const localSeed = () => ({ ...emptySeed(), users: [['u3', 'Admin', 'Admin'], ['u1', 'Group Leader', 'GL'], ['u2', 'Section Head', 'SH'], ['u5', 'Pemantau', 'Pemantau']].map(([id, name, role]) => ({ id, username: role.toLowerCase(), name, role, areas: null, last: null })) })

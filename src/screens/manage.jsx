@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { useStore, useTick, useCycles, useCompare, useSession, LOCAL, jobOf, me, newMaster, saveSeg, sendMaster, approve, giveBack, setCamera, saveSteps, importSteps, useVersion, newClip, saveMap, saveArea, removeArea, demoSwap, saveUser, saveRules, setTrial, putVideo, resetData } from '../store.js'
+import { useStore, useTick, useCycles, useCompare, useSession, LOCAL, jobOf, me, newMaster, saveSeg, sendMaster, approve, giveBack, setCamera, saveSteps, importSteps, useVersion, newClip, saveMap, saveArea, removeArea, demoSwap, saveUser, saveRules, setOperator, setTrial, putVideo, resetData } from '../store.js'
 import { can, opens, isMaster, MENUS, readiness, annotationIssues, activeMaster, HANDS, stepsOf, masterSteps, RIGHTS, ROLES, dtk } from '../logic.js'
-import { Page, Card, Icon, Btn, Status, Select, Input, Field, Camera, Table, Tabs, Modal, jam, tgl } from '../ui.jsx'
+import { look, Page, Card, Icon, Btn, Status, Select, Input, Field, Camera, Table, Tabs, Modal, jam, tgl } from '../ui.jsx'
 import { go, toast } from '../nav.js'
 import { parseSequence, guessModel } from '../sequence.js'
 import { usePlayer } from '../player.jsx'
@@ -9,6 +9,7 @@ import { TrainData, Detectors } from './label.jsx'
 import { TaktForm, whenText } from './monitor.jsx'
 import { sameArea } from '../tracker.js'
 import { openVideo } from '../frames.js'
+import { useFeed, CamNote, TurnOn, DeviceCamera, FirstCamera } from '../feed.jsx'
 
 const jobOpts = (s) => s.jobs.map((j) => [j.id, j.name])
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5)
@@ -49,7 +50,7 @@ const StepTable = ({ steps }) => <div className="prev"><Table cols={[{ t: 'No', 
 /** Akibat memakai sebuah versi, supaya jelas sebelum disetujui. */
 function UseNote(s, jobId, model, id) {
   const back = id && s.masters.some((m) => m.ver === id && m.was === 'approved')
-  return `Versi yang sekarang disimpan sebagai versi lama, bersama masternya. ${back ? 'Master standar untuk versi ini dipakai lagi.' : LOCAL ? 'Di demo ini master contoh dibuat otomatis, supaya urutannya langsung terlihat di Live.' : `${model} tidak dinilai sampai master standar untuk versi ini direkam dan disetujui.`}`
+  return `Versi yang sekarang disimpan sebagai versi lama, bersama masternya. ${back ? 'Master standar untuk versi ini dipakai lagi.' : look.sample ? 'Di demo ini master contoh dibuat otomatis, supaya urutannya langsung terlihat di Live.' : `${model} tidak dinilai sampai master standar untuk versi ini direkam dan disetujui.`}`
 }
 
 function Standards({ s }) {
@@ -101,6 +102,7 @@ export function Record({ jobId, model: m0, clip }) {
   const s = useStore()
   const [id, setId] = useState(jobOf(jobId) ? jobId : s.jobs[0].id)
   const [model, setModel] = useState(s.models.includes(m0) ? m0 : s.models[0])
+  const { demo } = useSession()
   const [src, setSrc] = useState('contoh')
   const [stream, setStream] = useState(null)
   const [rec, setRec] = useState(null)
@@ -109,7 +111,7 @@ export function Record({ jobId, model: m0, clip }) {
   const vid = useRef()
   useTick(rec ? 100 : 5000)
   const job = jobOf(id), steps = stepsOf(job, model), cam = s.cameras.find((c) => c.jobId === id), ready = clip || (cam?.ref && cam.on)
-  const okRole = can(me(s), 'anotasi')
+  const okRole = can(me(s), 'anotasi'), feed = useFeed(demo ? null : cam?.id), shot = demo ? stream : feed.mine ? feed.el.props.stream : null
   useEffect(() => { if (vid.current) vid.current.srcObject = stream; return () => stream?.getTracks().forEach((t) => t.stop()) }, [stream])
   const pickSrc = async (v) => {
     setErr('')
@@ -118,7 +120,8 @@ export function Record({ jobId, model: m0, clip }) {
   }
   const start = () => {
     const r = { at: Date.now(), chunks: [] }
-    if (stream && window.MediaRecorder) { r.mr = new MediaRecorder(stream); r.mr.ondataavailable = (e) => r.chunks.push(e.data); r.mr.start(500) }
+    if (!demo && !window.MediaRecorder) return setErr('Browser ini tidak bisa merekam video. Pakai Chrome atau Edge versi terbaru.')
+    if (shot) { r.mr = new MediaRecorder(shot, { videoBitsPerSecond: 3e6 }); r.mr.ondataavailable = (e) => r.chunks.push(e.data); r.mr.start(500) }
     setRec(r)
   }
   const stop = async () => {
@@ -152,12 +155,12 @@ export function Record({ jobId, model: m0, clip }) {
   const locked = s.masters.some((m) => m.jobId === id && m.model === model && isMaster(m))
   return (
     <Page icon="list" title={clip ? 'Tambah rekaman data latih' : 'Rekam master standar'} sub={clip ? 'Untuk melatih YOLO. Boleh banyak video, dengan operator dan cahaya yang berbeda' : 'Rekam 1 siklus yang benar sebagai acuan penilaian'} right={<Btn onClick={() => go(clip ? '/master/latih' : '/master/standar')}>Kembali</Btn>}>
-      <div className="fields"><Select label="Job" value={id} onChange={setId} options={jobOpts(s)} disabled={!!rec} /><Select label="Model kendaraan" value={model} onChange={setModel} options={s.models} disabled={!!rec} /><Select label="Sumber gambar" value={src} onChange={pickSrc} disabled={!!rec} options={[['contoh', 'Gambar contoh'], ['kamera', 'Kamera perangkat ini']]} /></div>
+      <div className="fields"><Select label="Job" value={id} onChange={setId} options={jobOpts(s)} disabled={!!rec} /><Select label="Model kendaraan" value={model} onChange={setModel} options={s.models} disabled={!!rec} />{demo && <Select label="Sumber gambar" value={src} onChange={pickSrc} disabled={!!rec} options={[['contoh', 'Gambar contoh'], ['kamera', 'Kamera perangkat ini']]} />}</div>
       <div className="gw"><div className="gap">
-        <Camera className="round" skeleton={!stream} src={stream && <video ref={vid} autoPlay muted playsInline />} label="Gambar kamera untuk direkam">{rec && <div className="tags"><span className="tag big"><span className="dot" style={{ background: 'var(--ng)' }} />{dtk((Date.now() - rec.at) / 1000)} dtk</span></div>}</Camera>
-        <Card className={ready ? 'good' : 'warn'}><div className="pad">{!clip && <Status k={ready ? 'ok' : 'cek'}>{ready ? 'Posisi kamera sudah disimpan' : cam?.ref ? 'Kamera mati' : 'Posisi kamera belum ada'}</Status>}
+        <Camera className="round" skeleton={!stream} src={demo ? stream && <video ref={vid} autoPlay muted playsInline /> : feed.el || undefined} pose={demo ? undefined : feed.pose} empty="Kamera belum dinyalakan" label="Gambar kamera untuk direkam">{rec && <div className="tags"><span className="tag big"><span className="dot" style={{ background: 'var(--ng)' }} />{dtk((Date.now() - rec.at) / 1000)} dtk</span></div>}</Camera>
+        <Card className={ready ? 'good' : 'warn'}><div className="pad">{!demo && cam && <CamNote id={cam.id} />}{!clip && <Status k={ready ? 'ok' : 'cek'}>{ready ? 'Posisi kamera sudah disimpan' : cam?.ref ? 'Kamera mati' : 'Posisi kamera belum ada'}</Status>}
           <p className="muted">{clip ? 'Rekam dari kamera, atau pilih beberapa file video sekaligus. Setelah itu tandai objeknya dengan kotak.' : `Rekam dari awal sampai akhir 1 siklus yang benar. Rekaman ini jadi acuan AI untuk ${job.name}, ${model}.`}</p>{clip && okRole && !rec && <Field label="File video (MP4 atau WebM)"><input type="file" multiple accept="video/mp4,video/webm" disabled={busy} onChange={upload} /></Field>}{busy && <p role="status">Menyimpan video...</p>}{!clip && activeMaster(s.masters, id, model) && <p>Job dan model ini sudah punya master. Master lama tetap dipakai sampai yang baru disetujui.</p>}{err && <p className="err" role="alert">{err}</p>}
-          <div className="row">{!ready ? (opens(me(s), 'posisi') ? <Btn kind="main" onClick={() => go(cam ? '/posisi/' + cam.id : '/model/mapping')}>{cam ? 'Buka posisi kamera' : 'Buka mapping'}</Btn> : <span className="muted">Minta Admin mengatur kameranya dulu.</span>) : rec ? <Btn kind="ng" onClick={stop}>Selesai rekam</Btn> : <Btn kind="main" onClick={start} disabled={!okRole || busy || (!clip && !steps.length)}>Mulai rekam</Btn>}{!okRole && <span className="muted">Peran kamu tidak bisa merekam.</span>}</div></div></Card></div>
+          <div className="row">{!demo && !rec && cam && (clip || cam.ref) && !feed.mine ? <TurnOn id={cam.id} /> : !ready ? (opens(me(s), 'posisi') ? <Btn kind="main" onClick={() => go(cam ? '/posisi/' + cam.id : '/model/mapping')}>{cam ? 'Buka posisi kamera' : 'Buka mapping'}</Btn> : <span className="muted">Minta Admin mengatur kameranya dulu.</span>) : rec ? <Btn kind="ng" onClick={stop}>Selesai rekam</Btn> : <Btn kind="main" onClick={start} disabled={!okRole || busy || (!demo && !shot) || (!clip && !steps.length)}>Mulai rekam</Btn>}{!okRole && <span className="muted">Peran kamu tidak bisa merekam.</span>}</div></div></Card></div>
         {!clip && <Card title="Langkah kerja" icon="list" right={<span className="small muted">{steps.length} langkah</span>}><ol className="steps">{steps.map((x, i) => <li key={i}><span className="no">{i + 1}</span><div><b>{x.name}</b><div className="small muted">{HANDS[x.hand]}{x.variant ? `, ${x.variant}` : ""}</div></div><span className="small muted">target {dtk(x.target)}</span></li>)}</ol>
           <div className="pad"><div><Btn onClick={() => setEdit(true)} disabled={locked || !okRole || !!rec}>Ubah langkah</Btn></div>{locked && <p className="small muted">Langkah dikunci karena sudah dipakai rekaman master. Impor versi baru untuk menggantinya.</p>}</div></Card>}</div>
       {edit && <StepsEditor job={job} model={model} onClose={() => setEdit(false)} />}
@@ -174,45 +177,6 @@ function StepsEditor({ job, model, onClose }) {
 }
 
 const SegBar = ({ segs, dur, t, cur, onPick }) => <div className="seg">{segs.map((g, i) => g.s != null && g.e != null && <button key={i} type="button" className={i === cur ? 'cur' : g.area ? 'done' : ''} style={{ left: `${(g.s / dur) * 100}%`, width: `${Math.max(0, (g.e - g.s) / dur) * 100}%` }} aria-label={`Langkah ${i + 1}`} onClick={() => onPick(i)}>{(g.e - g.s) / dur > 0.028 ? i + 1 : ''}</button>)}<i style={{ left: `${(t / dur) * 100}%` }} /></div>
-
-export function Annotate({ id }) {
-  const s = useStore()
-  const m = s.masters.find((x) => x.id === id)
-  if (!m || m.status !== 'draft') return <Page icon="list" title="Draf tidak ditemukan" sub="Anotasi ini sudah dikirim atau tidak ada." right={<Btn onClick={() => go('/master/standar')}>Kembali ke master standar</Btn>} />
-  return <AnnotateForm key={id} s={s} m={m} />
-}
-function AnnotateForm({ s, m }) {
-  const job = jobOf(m.jobId), steps = masterSteps(job, m), ok = can(me(s), 'anotasi')
-  const [i, setI] = useState(() => Math.max(0, m.segs.findIndex((g) => g.e == null)))
-  const [skel, setSkel] = useState(true), [drag, setDrag] = useState(null)
-  const p = usePlayer(m.id, m.dur)
-  const g = m.segs[i], done = m.segs.filter((x) => x.e != null && x.area).length, issues = annotationIssues(m.segs, steps)
-  const up = (patch, k = i) => saveSeg(m.id, k, patch)
-  const pt = (e) => { const b = e.currentTarget.getBoundingClientRect(); const c = (v) => Math.max(0, Math.min(1, v)); return { x: c((e.clientX - b.left) / b.width), y: c((e.clientY - b.top) / b.height) } }
-  const rect = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) })
-  const pick = (k) => { setI(k); if (m.segs[k].s != null) p.seek(m.segs[k].s) }
-  const start = () => { const t = +p.t.toFixed(1); up({ s: t, e: g.e != null && g.e > t ? g.e : null }) }
-  const finish = () => { const t = +p.t.toFixed(1); const from = g.s ?? (i ? m.segs[i - 1].e : 0) ?? 0; if (t <= from) return toast('Geser video ke waktu setelah langkah dimulai'); up({ s: from, e: t }); if (g.area && i < m.segs.length - 1) setI(i + 1) }
-  const prev = i > 0 && m.segs[i - 1].area
-  return (
-    <Page icon="list" title={`Anotasi ${job.name}`} sub={`${m.model}, 1 siklus, ${done} dari ${steps.length} langkah selesai`} right={<><Btn onClick={() => { toast('Draf disimpan'); go('/master/standar') }}>Simpan draf</Btn><Btn kind="main" disabled={!!issues.length || !ok} onClick={async () => { if (await sendMaster(m.id)) { toast('Dikirim ke GL'); go('/master/standar') } }}>Kirim ke GL</Btn></>}>
-      {m.note && <Card className="warn"><div className="pad"><Status k="cek">Dikembalikan GL</Status><p>{m.note}</p></div></Card>}
-      <div className="gw"><div className="gap">
-        <Camera className="round draw" src={p.video} skeleton={skel && !p.url} area={drag ? rect(drag.a, drag.b) : g.area} label="Video anotasi, geser untuk menggambar area kerja"
-          onPointerDown={(e) => { if (!ok) return; e.currentTarget.setPointerCapture(e.pointerId); const a = pt(e); setDrag({ a, b: a }) }} onPointerMove={(e) => drag && setDrag({ ...drag, b: pt(e) })}
-          onPointerUp={() => { if (!drag) return; const r = rect(drag.a, drag.b); setDrag(null); if (r.w > 0.03 && r.h > 0.03) up({ area: r }) }} onPointerCancel={() => setDrag(null)}>
-          <span className="tag" style={{ left: 16, top: 16, pointerEvents: 'none' }}>{g.area ? `Area kerja langkah ${i + 1}` : `Geser di gambar untuk menandai area langkah ${i + 1}`}</span></Camera>
-        <SegBar segs={m.segs} dur={m.dur} t={p.t} cur={i} onPick={pick} />
-        <input type="range" min="0" max={m.dur} step="0.1" value={p.t} onChange={(e) => p.seek(e.target.value)} aria-label="Posisi video" aria-valuetext={`${dtk(p.t)} detik`} />
-        <div className="row"><Btn onClick={p.toggle}>{p.play ? 'Jeda' : 'Putar'}</Btn><Btn onClick={start} disabled={!ok}>Mulai di sini</Btn><Btn kind="main" onClick={finish} disabled={!ok}>Selesai di sini</Btn><span className="muted num">{dtk(p.t)} / {dtk(m.dur)} dtk</span></div>
-        <div className="row"><Btn disabled={!prev || !ok} onClick={() => up({ area: m.segs[i - 1].area })}>Pakai area langkah sebelumnya</Btn>{!p.url && <Btn aria-pressed={skel} onClick={() => setSkel(!skel)}>{skel ? 'Sembunyikan' : 'Tampilkan'} titik tubuh</Btn>}</div></div>
-        <div className="stack picks">{steps.map((x, k) => { const q = m.segs[k], d = q.e != null && q.area; return <button key={k} type="button" className="pick" aria-pressed={k === i} onClick={() => pick(k)}><span><b>{k + 1}. {x.name}</b><br /><span className="small muted">{q.e != null ? `${dtk(q.s)} - ${dtk(q.e)} dtk, ${HANDS[q.hand]}` : q.s != null ? `Mulai ${dtk(q.s)} dtk` : 'Belum ditandai'}</span></span><Status k={d ? 'ok' : k === i ? 'run' : 'off'}>{d ? 'Selesai' : q.e != null ? 'Belum ada area' : k === i ? 'Ditandai' : 'Belum'}</Status></button> })}</div></div>
-      <Card title={`Aturan langkah ${i + 1}, ${steps[i].name}`}><div className="pad" style={{ paddingTop: 0 }}><div className="fields"><Select label="AI mulai mengecek langkah ini" value={g.when || 'tangan'} disabled={!ok} onChange={(when) => up({ when, ...(when === 'objek' && !g.obj && { obj: (s.labels.find((l) => l.id === 'l4') || s.labels[0]).id }) })} options={[['tangan', 'Saat tangan masuk area kerja'], ['objek', 'Saat objek ada di area kerja'], ['urut', 'Langsung sesudah langkah sebelumnya']]} />{g.when === 'objek' && <Select label="Objek yang ditunggu" value={g.obj} disabled={!ok} onChange={(obj) => up({ obj })} options={s.labels.map((l) => [l.id, l.name])} />}<Select label="Tangan yang wajib masuk area" value={g.hand} onChange={(hand) => up({ hand })} disabled={!ok} options={Object.entries(HANDS)} /><Input label="Waktu minimal di area (dtk)" type="number" min="0.1" step="0.1" value={g.minSec} disabled={!ok} onChange={(v) => +v > 0 && up({ minSec: +v })} /><Input label="Target waktu (dtk)" type="number" min="0.5" step="0.1" value={g.target} disabled={!ok} onChange={(v) => +v > 0 && up({ target: +v })} /></div>
-        <p className="small muted">Langkah {i + 1} dicek {whenText(g, s.labels)}. Selesai kalau tangan sudah {dtk(g.minSec)} detik di area, lalu keluar area selama {dtk(s.rules.leaveSec)} detik atau langkah berikutnya mulai.{sameArea(m.segs).includes(i) ? ' Areanya hampir sama dengan langkah sebelumnya, jadi AI sulit tahu kapan pindah. Pakai pemicu objek kalau bisa.' : ''}</p></div></Card>
-      {issues.length > 0 && <p className="muted">Belum bisa dikirim. {issues[0]}{issues.length > 1 ? `, dan ${issues.length - 1} hal lagi` : ''}.</p>}
-    </Page>
-  )
-}
 
 export function Review({ id }) {
   const s = useStore()
@@ -243,6 +207,8 @@ function ReviewForm({ s, m }) {
 
 export function CameraPos({ jobId: camId }) {
   const s = useStore(), c = s.cameras.find((x) => x.id === camId || x.jobId === camId) || s.cameras[0]
+  const { demo } = useSession()
+  if (!demo) return c ? <DeviceCamera key={c.id} c={c} /> : <FirstCamera />
   if (!c) return <Page icon="pin" title="Posisi kamera" sub="Belum ada kamera" right={<Btn kind="main" onClick={() => go('/model/mapping')}>Buka mapping</Btn>} />
   return <CameraForm key={c.id} s={s} c={c} />
 }
@@ -267,19 +233,27 @@ function CameraForm({ s, c }) {
 export function Operators() {
   const s = useStore(), { demo } = useSession()
   const today = useCycles({ from: new Date().setHours(0, 0, 0, 0) }), h = s.henkaten, time = (t) => `${tgl(t)} ${jam(t)}`
-  const may = demo && can(me(s), 'anotasi')
+  const may = can(me(s), 'anotasi'), [ed, setEd] = useState(null)
   return (
-    <Page icon="user" title="Operator" sub="Siapa yang sedang bekerja di tiap job, menurut Henkaten Board">
-      <Card className={h.at ? '' : 'warn'}><div className="pad"><Status k={h.at ? (demo ? 'run' : 'ok') : 'cek'}>{!h.at ? 'Belum ada data dari Henkaten Board' : demo ? 'Memakai data contoh Henkaten Board' : 'Data dari Henkaten Board'}</Status>
-        <p className="muted">{h.at ? `Terakhir diterima ${time(h.at)}. ` : ''}Pergantian operator dicatat di Henkaten Board dan berlaku di sini mulai siklus berikutnya.</p></div></Card>
+    <Page icon="user" title="Operator" sub={h.at ? 'Siapa yang sedang bekerja di tiap job, menurut Henkaten Board' : 'Siapa yang sedang bekerja di tiap job'}>
+      <Card className={h.at ? '' : 'warn'}><div className="pad"><Status k={h.at ? (demo ? 'run' : 'ok') : 'cek'}>{!h.at ? 'Diisi manual, Henkaten Board belum tersambung' : demo ? 'Memakai data contoh Henkaten Board' : 'Data dari Henkaten Board'}</Status>
+        <p className="muted">{h.at ? `Terakhir diterima ${time(h.at)}. ` : ''}{h.at ? 'Pergantian operator dicatat di Henkaten Board dan berlaku' : 'Pergantian berlaku'} di sini mulai siklus berikutnya.</p></div></Card>
       <Table cols={[{ t: 'Job' }, { t: 'Operator' }, { t: 'Nomor induk' }, { t: 'Shift' }, { t: 'Bekerja sejak' }, { t: 'Siklus hari ini', num: 1 }, ...(may ? [{}] : [])]} rows={s.jobs.map((j) => {
         const o = s.operators.find((x) => x.on && x.jobId === j.id), next = s.operators.some((x) => !x.on && x.jobId === j.id)
-        return { key: j.id, cells: [j.name, o ? o.name : <span className="muted">Belum ada operator</span>, o?.nik || '-', o?.shift || '-', o?.since ? time(o.since) : '-', o ? today.filter((c) => c.operatorId === o.id && c.jobId === j.id).length : '-', ...(may ? [next && <button className="link" onClick={async () => { const n = await demoSwap(j.id); if (n) toast(`${n} bekerja mulai siklus berikutnya`) }}>Coba pergantian</button>] : [])] }
+        return { key: j.id, cells: [j.name, o ? o.name : <span className="muted">Belum ada operator</span>, o?.nik || '-', o?.shift || '-', o?.since ? time(o.since) : '-', o ? today.filter((c) => c.operatorId === o.id && c.jobId === j.id).length : '-', ...(may ? [!demo ? <button className="link" onClick={() => setEd(j)}>{o ? 'Ganti operator' : 'Isi operator'}</button> : next && <button className="link" onClick={async () => { const n = await demoSwap(j.id); if (n) toast(`${n} bekerja mulai siklus berikutnya`) }}>Coba pergantian</button>] : [])] }
       })} />
       <h2>Riwayat pergantian</h2>
       <Table empty="Belum ada pergantian operator." cols={[{ t: 'Waktu' }, { t: 'Job' }, { t: 'Sebelumnya' }, { t: 'Pengganti' }]} rows={h.changes.map((c) => ({ key: c.id, cells: [time(c.at), jobOf(c.jobId)?.name || '-', c.from || '-', c.to || 'Tidak ada operator'] }))} />
+      {ed && <OperatorForm s={s} job={ed} onClose={() => setEd(null)} />}
     </Page>
   )
+}
+
+function OperatorForm({ s, job, onClose }) {
+  const now = s.operators.find((o) => o.on && o.jobId === job.id), [id, setId] = useState(s.operators.find((o) => o !== now)?.id || 'baru'), [f, setF] = useState({ name: '', nik: '', shift: 'Pagi' }), up = (k) => (v) => setF({ ...f, [k]: v })
+  const save = async (e) => { e.preventDefault(); const r = await setOperator({ jobId: job.id, ...(id === 'baru' ? { name: f.name.trim(), nik: f.nik.trim(), shift: f.shift } : { id: id === 'kosong' ? null : id }) }); if (r !== false) { toast('Operator disimpan, berlaku mulai siklus berikutnya'); onClose() } }
+  return <Modal title={`Operator ${job.name}`} onClose={onClose}><form onSubmit={save}><Select label="Yang bekerja sekarang" value={id} onChange={setId} options={[...s.operators.filter((o) => o !== now).map((o) => [o.id, `${o.name}, ${o.nik}`]), ['baru', 'Operator baru'], ...(now ? [['kosong', 'Tidak ada operator']] : [])]} />
+    {id === 'baru' && <><Input label="Nama operator" value={f.name} onChange={up('name')} required maxLength={80} /><Input label="Nomor induk (tidak wajib)" value={f.nik} onChange={up('nik')} maxLength={30} /><Select label="Shift" value={f.shift} onChange={up('shift')} options={['Pagi', 'Malam']} /></>}<button className="btn b-main">Simpan</button></form></Modal>
 }
 
 const AI = {
@@ -306,24 +280,24 @@ function Mapping({ s, onEdit }) {
       ...s.models.map((m) => { const r = c.jobId && readiness(s, c.jobId, m); return !r ? '-' : <Status k={r.ready ? 'ok' : 'off'}>{r.ready ? 'Siap' : r.master ? 'Belum' : 'Belum ada master'}</Status> }),
       <span className="row" style={{ flexWrap: 'nowrap' }}><button className="link" onClick={() => onEdit(c)}>Ubah</button><button className="link" onClick={() => go('/posisi/' + c.id)}>Posisi</button></span>] }))} />
     {free.length > 0 && <Card className="warn"><div className="pad"><Status k="cek">Job tanpa kamera</Status><p className="muted">{free.map((j) => j.name).join(', ')} belum dipantau karena belum dipasangkan ke kamera.</p></div></Card>}
-    <p className="muted">Satu job memakai satu kamera. Model AI yang dipilih dipakai saat membantu membuat kotak objek, dan dikirim ke program AI. Penilaian di Live masih simulasi.</p>
+    <p className="muted">Satu job memakai satu kamera. Model AI yang dipilih mengenali objek seperti kaca dan alat. Tangan operator selalu dikenali MediaPipe Pose, tanpa perlu dilatih.{look.sample ? ' Penilaian di mode contoh adalah simulasi.' : ''}</p>
   </>
 }
 function MapForm({ s, c, onClose }) {
   const [f, setF] = useState({ name: c.name, url: c.url || '', jobId: c.jobId || '', aiId: c.aiId }), up = (k) => (v) => setF({ ...f, [k]: v }), moved = c.id && c.ref && f.jobId !== (c.jobId || '')
   return <Modal title={c.id ? 'Ubah mapping' : 'Tambah kamera'} onClose={onClose}><form onSubmit={async (e) => { e.preventDefault(); const id = await saveMap({ ...f, id: c.id }); if (id) { toast('Mapping disimpan'); onClose(); if (!c.id || moved) go('/posisi/' + (c.id || id)) } }}>
-    <Input label="Nama kamera" value={f.name} onChange={up('name')} required maxLength={60} placeholder="Contoh: Kamera Prepare Glass" /><Input label="Alamat kamera" value={f.url} onChange={up('url')} required placeholder="Contoh: rtsp://alamat-kamera/stream" />
+    <Input label="Nama kamera" value={f.name} onChange={up('name')} required maxLength={60} placeholder="Contoh: Kamera Prepare Glass" />{look.sample ? <Input label="Alamat kamera" value={f.url} onChange={up('url')} required placeholder="Contoh: rtsp://alamat-kamera/stream" /> : <p className="muted">Memakai kamera bawaan laptop, tablet, atau webcam. Kameranya dinyalakan di menu Posisi kamera.</p>}
     <Select label="Job yang dipantau" value={f.jobId} onChange={up('jobId')} options={[['', 'Belum dipasangkan'], ...s.jobs.map((j) => { const o = s.cameras.find((x) => x.jobId === j.id && x.id !== c.id); return [j.id, o ? `${j.name} (memakai ${o.name})` : j.name] })]} />
     <Select label="Model AI" value={f.aiId} onChange={up('aiId')} options={[['bawaan', 'YOLOX-Tiny bawaan'], ...s.detectors.map((d) => [d.id, `${d.name}, ${tgl(d.at)}`])]} />
     {moved && <p className="muted">Foto acuan dibuat untuk job lama, jadi posisi kamera perlu disimpan ulang.</p>}{!c.id && <p className="muted">Setelah disimpan, lanjutkan dengan menyimpan posisi kameranya.</p>}<button className="btn b-main">Simpan</button></form></Modal>
 }
 function Rules({ s }) {
   const [r, setR] = useState(s.rules), num = (k) => (v) => setR({ ...r, [k]: v === '' ? '' : +v }), [ask, setAsk] = useState(false), { demo } = useSession()
-  const bad = !(r.minSec > 0) || !(r.margin >= 0) || !(r.leaveSec > 0) || !(r.skipSec > 0) || !(r.remindMin > 0) || !(r.escalateMin > r.remindMin)
+  const bad = !(r.minSec > 0) || !(r.margin >= 0) || !(r.leaveSec > 0) || !(r.skipSec > 0) || !(r.stallSec >= 10) || !(r.remindMin > 0) || !(r.escalateMin > r.remindMin)
   const F = (label, k, hint, p) => <Input label={label} type="number" min="0.1" step="0.1" value={r[k]} onChange={num(k)} hint={hint} {...p} />
   return <form className="gap" onSubmit={async (e) => { e.preventDefault(); if (await saveRules(r)) toast('Aturan disimpan') }}>
     <div className="g2"><Card title="Kapan AI mengecek langkah" icon="timer"><ol className="steps">{[['Langkah mulai', 'Saat tangan masuk area kerja langkah itu. Bisa diganti per langkah di master standar: saat objek terlihat, atau langsung sesudah langkah sebelumnya.'], ['Langkah selesai', 'Tangan sudah cukup lama di area, lalu keluar area atau langkah berikutnya mulai.'], ['Langkah terlewat', 'Langkah sesudahnya sudah terdeteksi, padahal langkah ini belum dikerjakan. Hasilnya NG.']].map(([a, b], i) => <li key={a}><span className="no">{i + 1}</span><div><b>{a}</b><div className="small muted">{b}</div></div></li>)}</ol>
-      <div className="pad"><div className="fields">{F('Dianggap keluar area setelah (dtk)', 'leaveSec')}{F('Dianggap terlewat setelah (dtk)', 'skipSec')}</div><p className="small muted">Angka ini masih patokan awal. Perlu dicocokkan dengan video asli dari line.</p></div></Card>
+      <div className="pad"><div className="fields">{F('Dianggap keluar area setelah (dtk)', 'leaveSec')}{F('Dianggap terlewat setelah (dtk)', 'skipSec')}{F('Siklus dianggap berhenti setelah (dtk)', 'stallSec', 'Lebih dari separuh langkah selesai: tetap dinilai. Kurang dari itu: tidak dinilai.', { min: 10, step: 1 })}</div><p className="small muted">Angka ini masih patokan awal. Perlu dicocokkan dengan video asli dari line.</p></div></Card>
     <Card title="Hasil setiap langkah" icon="putus"><div className="pad"><div className="fields">{F('Waktu minimal tangan di area (dtk)', 'minSec', 'Kurang dari ini NG. Berlaku untuk master baru.')}{F('Kelonggaran area (persen)', 'margin', 'Area kerja diperlebar sedikit.', { min: 0, max: 50 })}<Select label="Kalau tangan tidak terlihat" value={r.hidden} onChange={(hidden) => setR({ ...r, hidden })} options={[['cek', 'Perlu dicek'], ['ng', 'NG']]} /></div>
       <h3>Kalau GL belum memutuskan</h3><div className="fields">{F('Ingatkan GL setelah (menit)', 'remindMin', '', { min: 1, step: 1 })}{F('Naik ke SH setelah (menit)', 'escalateMin', '', { min: 2, step: 1 })}</div>
       <p className="small muted">Lewat takt time dicatat di kolom CT Judgement dan tidak mengubah hasil kualitas.</p></div></Card></div>

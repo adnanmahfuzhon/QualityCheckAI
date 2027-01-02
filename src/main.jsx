@@ -3,14 +3,17 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource/ibm-plex-sans/latin-400.css'
 import '@fontsource/ibm-plex-sans/latin-600.css'
 import './style.css'
-import { useStore, useSession, LOCAL, me, login, loginLocal, logout, changePassword, queueOf } from './store.js'
+import { useStore, useSession, LOCAL, me, switchMode, login, loginLocal, logout, changePassword, queueOf } from './store.js'
 import { Icon, Btn, Select, Input, Modal } from './ui.jsx'
 import foto from './assets/login.jpg'
+import { Annotate } from './screens/annotate.jsx'
 import { opens } from './logic.js'
+import { resumeCam } from './camera.js'
+import { look } from './ui.jsx'
 import { go, toast, onToast } from './nav.js'
 import { Live, Cameras, Decisions, History, CycleDetail, Notifs } from './screens/monitor.jsx'
 import { Boxes } from './screens/label.jsx'
-import { Masters, Record, Annotate, Review, CameraPos, Operators, ModelAI, Users } from './screens/manage.jsx'
+import { Masters, Record, Review, CameraPos, Operators, ModelAI, Users } from './screens/manage.jsx'
 
 const GROUPS = [
   ['Pemantauan', [['live', 'Live', 'live'], ['kamera', 'Semua kamera', 'grid']]],
@@ -38,14 +41,14 @@ function Shell({ onSubmit, title, sub, children }) {
     {children(busy)}{err && <p className="err" role="alert">{err}</p>}</form><img src={foto} alt="" /></div>
 }
 function Login() {
-  const s = useStore()
+  const s = useStore(), { demo } = useSession()
   const [id, setId] = useState(LOCAL ? s.users[0].id : ''), [pw, setPw] = useState('')
   const enter = async () => { if (LOCAL) loginLocal(id); else await login(id, pw) }
   return <Shell title="QualityCheckAI" sub="Masuk untuk memantau pekerjaan secara live." onSubmit={enter}>{(busy) => <>
-    {LOCAL ? <Select label="Masuk sebagai" value={id} onChange={setId} options={s.users.map((u) => [u.id, `${u.name}, ${u.role}`])} />
+    {LOCAL ? <Select label="Masuk sebagai" value={id} onChange={setId} options={s.users.filter((u) => !u.off).map((u) => [u.id, u.name === u.role ? u.name : `${u.name}, ${u.role}`])} />
       : <><Input label="Nama masuk" value={id} onChange={setId} required autoFocus autoComplete="username" autoCapitalize="none" /><Input label="Kata sandi" type="password" value={pw} onChange={setPw} required autoComplete="current-password" /></>}
     <button className="btn b-main" disabled={busy}>{busy ? 'Memeriksa...' : 'Masuk'}</button>
-    <p className="small muted">{LOCAL ? 'Versi pratinjau. Nama, video, dan hasil AI masih contoh.' : 'Lupa kata sandi? Hubungi admin platform.'}</p></>}</Shell>
+    <p className="small muted">{!LOCAL ? 'Lupa kata sandi? Hubungi admin platform.' : demo ? 'Mode contoh. Nama, gambar, dan hasil AI adalah simulasi.' : 'AI bekerja dari kamera perangkat ini. Data dan video hanya tersimpan di browser ini.'}</p>{LOCAL && <button type="button" className="link" onClick={() => switchMode(!demo)}>{demo ? 'Pakai sungguhan dengan kamera' : 'Lihat mode contoh'}</button>}</>}</Shell>
 }
 function PasswordFields({ v, set }) {
   const up = (k) => (x) => set({ ...v, [k]: x })
@@ -73,6 +76,9 @@ function App() {
   const s = useStore(), ses = useSession(), [pw, setPw] = useState(false)
   const [r, setR] = useState(route), [open, setOpen] = useState(false), [msg, setMsg] = useState('')
   const user = me(s)
+  look.sample = ses.demo
+  // perangkat yang dipakai sebagai kamera menyala lagi sendiri sesudah halaman dimuat ulang
+  useEffect(() => { if (user && !ses.demo && opens(user, 'kamera')) resumeCam() }, [user?.id, ses.demo])
   useEffect(() => { const f = () => { setR(route()); setOpen(false); scrollTo(0, 0) }; addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
   useEffect(() => { let t; onToast((x) => { setMsg(x); clearTimeout(t); t = setTimeout(() => setMsg(''), 3500) }) }, [])
   useEffect(() => { if (!open) return; const f = (e) => e.key === 'Escape' && setOpen(false); addEventListener('keydown', f); return () => removeEventListener('keydown', f) }, [open])

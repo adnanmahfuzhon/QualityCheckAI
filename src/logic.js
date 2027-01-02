@@ -7,6 +7,7 @@ export const DEFAULT_RULES = {
   minSec: 0.5, // waktu minimal tangan di area kerja
   margin: 5, // kelonggaran area kerja, persen
   hidden: 'cek', // hasil kalau tangan tidak terlihat
+  stallSec: 60, // tanpa kemajuan selama ini, siklus dianggap berhenti
   overTime: 'catat', // lewat target waktu hanya dicatat, bukan NG
   remindMin: 15, // GL diingatkan
   escalateMin: 30, // naik ke SH
@@ -59,7 +60,7 @@ export function inArea(p, area, margin = 0) {
  * obs: { skipped, left, right, hiddenLeft, hiddenRight } dalam detik.
  */
 export function judgeStep(obs, hand, rules = DEFAULT_RULES, minSec = rules.minSec) {
-  if (obs.skipped) return { res: 'ng', skip: true, reason: 'Langkah terlewat, urutan kerja tidak sesuai.' }
+  if (obs.skipped) return { res: 'ng', skip: true, reason: 'Langkah ini tidak terlihat dikerjakan, urutan kerja tidak sesuai.' }
   const enough = { left: obs.left >= minSec, right: obs.right >= minSec }
   const name = { left: 'Tangan kiri', right: 'Tangan kanan' }
   const need = hand === 'both' ? ['left', 'right'] : hand === 'any' ? ['left', 'right'] : [hand]

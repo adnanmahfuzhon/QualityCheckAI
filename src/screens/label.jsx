@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore, jobOf, me, saveBoxes, addLabel, renameLabel, removeLabel, getVideo, getModel, putModel, removeModel, removeClip, detectorOf } from '../store.js'
 import { can, dtk, isMaster } from '../logic.js'
-import { Page, Card, Icon, Btn, Status, Select, Input, Camera, Table, Modal, tgl } from '../ui.jsx'
+import { look, Page, Card, Icon, Btn, Status, Select, Input, Camera, Table, Modal, tgl } from '../ui.jsx'
 import { usePlayer } from '../player.jsx'
+import { Stage, PlayBar, Help, UndoBtns, useKeys, useUndo } from '../editor.jsx'
 import { detect, inspect, BUILTIN } from '../yolo/index.js'
 import { accepted, build } from '../dataset.js'
 import { loadSample, openVideo, seekTo, jpg } from '../frames.js'
@@ -24,7 +25,7 @@ function suggest(boxes, found, labels) {
 }
 
 /** Menggambar, menggeser, dan mengubah ukuran kotak di atas gambar. */
-function BoxLayer({ boxes, names, label, sel, setSel, onChange, disabled }) {
+export function BoxLayer({ boxes, names, label, sel, setSel, onChange, disabled }) {
   const root = useRef(), [drag, setDrag] = useState(null)
   const at = (e) => { const b = root.current.getBoundingClientRect(); return { x: clamp((e.clientX - b.left) / b.width, 0, 1), y: clamp((e.clientY - b.top) / b.height, 0, 1) } }
   const calc = (d, p) => {
@@ -72,14 +73,14 @@ export function Boxes({ id }) {
 function BoxesForm({ s, m }) {
   const p = usePlayer(m.id, m.dur), ok = can(me(s), 'anotasi'), job = jobOf(m.jobId), det = detectorOf(s, m.jobId)
   const [label, setLabel] = useState(s.labels[0].id), [sel, setSel] = useState(null), [busy, setBusy] = useState(''), [edit, setEdit] = useState(false), [err, setErr] = useState('')
-  const stop = useRef(false), stage = useRef()
+  const stop = useRef(false), h = useUndo()
   useEffect(() => () => { stop.current = true }, [])
   const t = Math.min(r1(p.t), Math.floor(m.dur * 10) / 10), frames = s.marks.filter((x) => x.masterId === m.id && x.boxes.length).sort((a, b) => a.t - b.t)
   const boxes = s.marks.find((x) => x.id === `${m.id}@${t}`)?.boxes || [], names = Object.fromEntries(s.labels.map((l) => [l.id, l.name]))
   const drafts = boxes.filter((b) => b.draft).length, before = frames.filter((f) => f.t < t).at(-1)
   const cur = s.labels.some((l) => l.id === label) ? label : s.labels[0].id
   const save = (b, at = t) => saveBoxes(m.id, at, b), jump = (x) => { setSel(null); p.seek(r1(clamp(x, 0, m.dur))) }
-  const image = async () => (p.url ? p.ref.current : loadSample())
+  const image = async () => { if (!p.url && !look.sample) throw new Error('Rekaman ini tidak punya video di perangkat ini.'); return p.url ? p.ref.current : loadSample() }
   const run = async (f) => { setErr(''); setSel(null); stop.current = false; try { await f() } catch (e) { setErr(e.message) } setBusy('') }
   const one = () => run(async () => {
     setBusy('YOLO membaca gambar...')
@@ -105,23 +106,36 @@ function BoxesForm({ s, m }) {
   })
   const accept = (b) => { const { draft, score, ...x } = b; return x }
   const lock = !ok || !!busy || p.play
+  // setiap perubahan kotak di satu gambar bisa diurungkan
+  const put = (b, at = t) => { const old = s.marks.find((x) => x.id === `${m.id}@${at}`)?.boxes || []; save(b, at); h.push({ undo: () => { setSel(null); save(old, at); p.seek(at) }, redo: () => { save(b, at); p.seek(at) } }) }
+  const repeat = () => { if (!before) return toast('Belum ada kotak di gambar sebelumnya'); put([...boxes, ...before.boxes.filter((b) => !b.draft)].slice(0, 100)); toast('Kotak disalin') }
+  const choose = (id) => { setLabel(id); if (sel != null && boxes[sel]) put(boxes.map((b, k) => (k === sel ? { ...accept(b), label: id } : b))) }
+  const go1 = (d) => jump(Math.round((t + d) * 10) / 10), on = (f) => () => { if (!lock) f() }, active = sel != null && boxes[sel] ? boxes[sel].label : cur
+  const okAll = () => drafts && put(boxes.map(accept)), frame = (d) => { const f = d < 0 ? before : frames.find((x) => x.t > t); if (f) jump(f.t) }
+  useKeys({ Space: () => !busy && p.toggle(), ArrowLeft: () => go1(-0.5), ArrowRight: () => go1(0.5), 'Shift+ArrowLeft': () => frame(-1), 'Shift+ArrowRight': () => frame(1), R: on(repeat), Y: on(one), Enter: on(okAll), 'Ctrl+Z': () => h.undo?.(), 'Ctrl+Shift+Z': () => h.redo?.(), 'Ctrl+Y': () => h.redo?.(), ...Object.fromEntries(s.labels.slice(0, 9).map((l, k) => [String(k + 1), on(() => choose(l.id))])) })
   return (
-    <Page icon="list" title={`Kotak objek ${job.name}`} sub={`${m.name || 'Master standar'}, ${m.model}, ${frames.length} gambar berisi kotak`} right={<>{isMaster(m) && <Btn onClick={() => go(m.status === 'draft' ? `/anotasi/${m.id}` : `/review/${m.id}`)}>Langkah dan area kerja</Btn>}<Btn onClick={() => go('/master/latih')}>Kembali ke data latih</Btn></>}>
-      <div className="gw"><div className="gap">
-        <div className="row chips" role="group" aria-label="Label untuk kotak baru">{s.labels.map((l) => <button key={l.id} type="button" className="chip" aria-pressed={sel != null && boxes[sel] ? boxes[sel].label === l.id : cur === l.id} disabled={!ok} onClick={() => { setLabel(l.id); if (sel != null && boxes[sel]) save(boxes.map((b, k) => (k === sel ? { ...accept(b), label: l.id } : b))) }}>{l.name}</button>)}{ok && <button type="button" className="link" onClick={() => setEdit(true)}>Atur label</button>}</div>
-        <div ref={stage}><Camera className="round" src={p.video} skeleton={false} label={`Gambar di detik ${dtk(t)}`}><BoxLayer boxes={boxes} names={names} label={cur} sel={sel} setSel={setSel} onChange={save} disabled={lock} /></Camera></div>
-        <div className="marks">{frames.map((f) => <button key={f.id} type="button" className={f.t === t ? 'cur' : f.boxes.some((b) => b.draft) ? 'draft' : ''} style={{ left: `${(f.t / m.dur) * 100}%` }} aria-label={`Gambar detik ${dtk(f.t)}, ${f.boxes.length} kotak`} onClick={() => jump(f.t)} />)}</div>
-        <input type="range" min="0" max={m.dur} step="0.1" value={p.t} disabled={!!busy} onChange={(e) => jump(+e.target.value)} aria-label="Posisi video" aria-valuetext={`${dtk(p.t)} detik`} />
-        <div className="row"><Btn onClick={p.toggle} disabled={!!busy}>{p.play ? 'Jeda' : 'Putar'}</Btn><Btn onClick={() => jump(t - 0.5)} disabled={!!busy || t <= 0}>Mundur 0,5 dtk</Btn><Btn onClick={() => jump(t + 0.5)} disabled={!!busy || t + 0.5 > m.dur}>Maju 0,5 dtk</Btn><span className="muted num">{dtk(t)} / {dtk(m.dur)} dtk</span></div>
-        {ok && <div className="row"><Btn kind="main" icon="scan" disabled={lock} onClick={one}>Bantu dengan YOLO</Btn>{p.url && <Btn disabled={lock} onClick={all}>YOLO untuk seluruh video</Btn>}<Btn disabled={lock || !before} onClick={() => { save([...boxes, ...before.boxes.filter((b) => !b.draft)].slice(0, 100)); toast('Kotak disalin') }}>Salin dari gambar sebelumnya</Btn></div>}
-        {busy && <div className="row" role="status"><b>{busy}</b>{/dari/.test(busy) && <Btn onClick={() => { stop.current = true }}>Hentikan</Btn>}</div>}{err && <p className="err" role="alert">{err}</p>}</div>
-        <div className="gap"><Card title="Kotak di gambar ini" icon="grid" right={<span className="small muted">{boxes.length} kotak</span>}>{boxes.length ? <ul className="bl">{boxes.map((b, i) => <li key={i} className={i === sel ? 'on' : ''}><button type="button" className="link" onClick={() => setSel(i)}>{names[b.label]}</button><span className="small muted grow">{b.draft ? `Saran YOLO, yakin ${Math.round(b.score * 100)}%` : 'Diterima'}</span>{ok && <>{b.draft && <button type="button" className="ib" disabled={lock} aria-label={`Terima ${names[b.label]}`} onClick={() => save(boxes.map((x, k) => (k === i ? accept(x) : x)))}><Icon n="ok" /></button>}<button type="button" className="ib" disabled={lock} aria-label={`Hapus ${names[b.label]}`} onClick={() => { setSel(null); save(boxes.filter((_, k) => k !== i)) }}><Icon n="tutup" /></button></>}</li>)}</ul> : <div className="pad" style={{ paddingTop: 0 }}><p className="muted">Pilih label, lalu geser di gambar untuk membuat kotak. Satu gambar bisa berisi banyak kotak.</p></div>}
-          {ok && drafts > 0 && <div className="pad"><Btn kind="main" disabled={lock} onClick={() => save(boxes.map(accept))}>Terima {drafts} saran</Btn><Btn disabled={lock} onClick={() => { setSel(null); save(accepted({ boxes })) }}>Buang saran</Btn></div>}</Card>
-          <Card title="Yang dikenal YOLO" icon="cpu"><div className="pad" style={{ paddingTop: 0 }}><p className="muted">{det ? `Memakai ${det.name}, mengenal ${det.names.join(', ')}.` : 'Model bawaan hanya mengenal operator, badan mobil, dan botol. Tangan, kaca, dan alat perlu kamu kotakkan sendiri sampai modelnya dilatih.'}</p><button className="link" onClick={() => go('/master/latih')}>Buka data latih</button></div></Card></div></div>
+    <Page icon="list" title={`Kotak objek ${job.name}`} sub={`${m.name || 'Master standar'}, ${m.model}, ${frames.length} gambar berisi kotak`} right={<><UndoBtns h={h} /><Help list={KEYS} />{isMaster(m) && <Btn onClick={() => go(m.status === 'draft' ? `/anotasi/${m.id}` : `/review/${m.id}`)}>Langkah dan area</Btn>}<Btn kind="main" onClick={() => go('/master/latih')}>Selesai</Btn></>}>
+      <div className="ed">
+        <div className="ed-main">
+          <Stage tip={boxes.length ? null : 'Pilih label di kanan, lalu geser di gambar'}><Camera src={p.video} skeleton={false} label={`Gambar di detik ${dtk(t)}`}><BoxLayer boxes={boxes} names={names} label={cur} sel={sel} setSel={setSel} onChange={put} disabled={lock} /></Camera></Stage>
+          <PlayBar p={{ ...p, t, nudge: go1 }} dur={m.dur} step={0.5} big={5} disabled={!!busy}><span className="grow" />{ok && <><Btn disabled={lock || !before} onClick={repeat} title="R">Ulangi kotak sebelumnya</Btn><Btn kind="main" icon="scan" disabled={lock} onClick={one} title="Y">Bantu dengan YOLO</Btn></>}</PlayBar>
+          <div><div className="marks">{frames.map((f) => <button key={f.id} type="button" className={f.t === t ? 'cur' : f.boxes.some((b) => b.draft) ? 'draft' : ''} style={{ left: `${(f.t / m.dur) * 100}%` }} aria-label={`Gambar detik ${dtk(f.t)}, ${f.boxes.length} kotak`} onClick={() => jump(f.t)} />)}</div>
+            <input type="range" min="0" max={m.dur} step="0.1" value={p.t} disabled={!!busy} onChange={(e) => jump(+e.target.value)} aria-label="Posisi video" aria-valuetext={`${dtk(p.t)} detik`} /></div>
+          {busy && <div className="row" role="status"><b>{busy}</b>{/dari/.test(busy) && <Btn onClick={() => { stop.current = true }}>Hentikan</Btn>}</div>}{err && <p className="err" role="alert">{err}</p>}
+        </div>
+        <aside className="ed-side card">
+          <header className="ed-h"><h2>Label</h2>{ok && <button type="button" className="link" onClick={() => setEdit(true)}>Atur label</button>}</header>
+          <div className="ed-labels" role="group" aria-label="Label untuk kotak baru">{s.labels.map((l, k) => { const c = boxes.filter((b) => b.label === l.id).length; return <button key={l.id} type="button" aria-pressed={active === l.id} disabled={!ok} onClick={() => choose(l.id)}>{k < 9 ? <kbd>{k + 1}</kbd> : <span />}<span>{l.name}</span>{c > 0 && <b className="num">{c}</b>}</button> })}</div>
+          <header className="ed-h"><h2>Kotak di gambar ini</h2><span className="small muted">{boxes.length}</span></header>
+          {boxes.length ? <ul className="bl ed-list">{boxes.map((b, i) => <li key={i} className={i === sel ? 'on' : ''}><button type="button" className="link" onClick={() => setSel(i)}>{names[b.label]}</button><span className="small muted grow">{b.draft ? `Saran, ${Math.round(b.score * 100)}%` : ''}</span>{ok && <>{b.draft && <button type="button" className="ib" disabled={lock} aria-label={`Terima ${names[b.label]}`} onClick={() => put(boxes.map((x, k) => (k === i ? accept(x) : x)))}><Icon n="ok" /></button>}<button type="button" className="ib" disabled={lock} aria-label={`Hapus ${names[b.label]}`} onClick={() => { setSel(null); put(boxes.filter((_, k) => k !== i)) }}><Icon n="tutup" /></button></>}</li>)}</ul> : <p className="small muted ed-list" style={{ padding: '0 16px' }}>Belum ada kotak.</p>}
+          <div className="ed-foot">{ok && drafts > 0 && <div className="row"><Btn kind="main" disabled={lock} onClick={okAll} title="Enter">Terima {drafts} saran</Btn><Btn disabled={lock} onClick={() => { setSel(null); put(accepted({ boxes })) }}>Buang saran</Btn></div>}
+            {ok && p.url && <button type="button" className="link" disabled={lock} onClick={all}>Jalankan YOLO untuk seluruh video</button>}<p className="small muted">{det ? `${det.name} mengenal ${det.names.join(', ')}.` : 'YOLO bawaan hanya mengenal operator, badan mobil, dan botol.'}</p></div>
+        </aside></div>
       {edit && <LabelEditor s={s} onClose={() => setEdit(false)} />}
     </Page>
   )
 }
+const KEYS = [['1 / 9', 'Pilih label, atau ganti label kotak terpilih'], ['Spasi', 'Putar atau jeda'], ['← / →', 'Geser 0,5 detik'], ['Shift+← / Shift+→', 'Ke gambar berkotak sebelumnya atau berikutnya'], ['R', 'Ulangi kotak dari gambar sebelumnya'], ['Y', 'Minta saran YOLO'], ['Enter', 'Terima semua saran'], ['Delete', 'Hapus kotak terpilih'], ['Ctrl+Z / Ctrl+Shift+Z', 'Urungkan atau ulangi'], ['?', 'Tampilkan daftar ini']]
 function LabelEditor({ s, onClose }) {
   const [name, setName] = useState('')
   return <Modal title="Atur label" onClose={onClose}><div className="gap">{s.labels.map((l) => { const n = s.marks.reduce((a, m) => a + m.boxes.filter((b) => b.label === l.id).length, 0); return <div key={l.id} className="row" style={{ flexWrap: 'nowrap', alignItems: 'end' }}><div className="grow"><Input label={`${n} kotak`} aria-label={`Nama label ${l.name}`} defaultValue={l.name} onChange={() => {}} onBlur={async (e) => { const v = e.target.value.trim(), el = e.target; if (v !== l.name && !(v && (await renameLabel(l.id, v)))) el.value = l.name }} /></div><button type="button" className="ib" aria-label={`Hapus label ${l.name}`} disabled={n > 0 || s.labels.length < 2} onClick={() => removeLabel(l.id)}><Icon n="tutup" /></button></div> })}
@@ -139,7 +153,9 @@ export function TrainData() {
       const out = [], by = Map.groupBy(imgs, (x) => x.masterId)
       let k = 0
       for (const [id, list] of by) {
-        const blob = await getVideo(id), src = blob ? await openVideo(blob) : await loadSample()
+        const blob = await getVideo(id)
+        if (!blob && !look.sample) continue
+        const src = blob ? await openVideo(blob) : await loadSample()
         try {
           for (const x of list) { setBusy(`Menyiapkan gambar ${++k} dari ${imgs.length}`); if (blob) await seekTo(src, x.t); out.push({ file: `${id}_${String(Math.round(x.t * 10)).padStart(6, '0')}.jpg`, boxes: x.boxes, ...(await jpg(src)) }) }
         } finally { if (blob) URL.revokeObjectURL(src.src) }

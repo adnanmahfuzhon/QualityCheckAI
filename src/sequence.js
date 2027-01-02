@@ -16,7 +16,7 @@ function table(text) {
 
 const clean = (t = '') => t.replace(/\s+/g, ' ').trim()
 const key = (t) => t.toLowerCase().replace(/[^a-z]/g, '')
-const COLS = { process: ['namaproses'], takt: ['takttime'], verb: ['katakerja'], element: ['namaelemenkerja', 'elemenkerja'], variant: ['komentar'], sec: ['kerja', 'waktukerja'], eis: ['noeis'] }
+const COLS = { process: ['namaproses'], takt: ['takttime'], verb: ['katakerja'], element: ['namaelemenkerja', 'elemenkerja'], variant: ['komentar'], sec: ['kerja', 'kerjadetik', 'waktukerja', 'waktukerjadetik'], eis: ['noeis'] }
 
 /** Mengembalikan { process, takt, steps }. Melempar Error berisi alasan yang bisa dibaca pengguna. */
 export function parseSequence(buffer) {
